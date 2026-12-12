@@ -2,5 +2,14 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
     "config:recommended"
+  ],
+  "platformAutomerge": false,
+  "packageRules": [
+    {
+      "description": "Merge non-major Python and GitHub Actions updates once CI is green. Docker base image (Python version) and major updates stay manual: CI pins the Python version separately.",
+      "matchManagers": ["pip_requirements", "github-actions"],
+      "matchUpdateTypes": ["minor", "patch", "digest", "pin"],
+      "automerge": true
+    }
   ]
 }
