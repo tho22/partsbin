@@ -12,6 +12,8 @@ Raspberry Pis. Runs as a single Docker container and is used from the phone as a
 - **Storage locations**: nested boxes/drawers/compartments, printable QR labels; scanning a label opens
   the location with its contents.
 - **Stock**: quantities with +/− buttons, minimum quantities with a low-stock list, a movement history.
+- **Photos**: any number per part (camera or gallery, several at once); the first one (★) is the cover
+  shown in lists.
 - **Datasheets & links** per part.
 - **Projects**: reserve parts for a project, see shortages, take reserved parts out of stock.
 - **Bluetooth label printer**: prints location and part labels directly on a SUPVAN / Katasymbol E11

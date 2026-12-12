@@ -66,8 +66,13 @@ class PartIn(BaseModel):
     location_id: int | None = None
     datasheet_url: str = ""
     notes: str = ""
-    image: str | None = None
+    image: str | None = None  # legacy single photo; used only when images is empty
+    images: list[str] = []
     links: list[LinkIn] = []
+
+    def image_list(self) -> list[str]:
+        names = self.images or ([self.image] if self.image else [])
+        return list(dict.fromkeys(n for n in names if n))  # drop blanks and duplicates, keep order
 
 
 class StockChange(BaseModel):
@@ -88,7 +93,7 @@ class ProjectPartIn(BaseModel):
 
 PART_FIELDS = [
     "name", "category", "value", "package", "manufacturer", "mpn", "description",
-    "quantity", "min_quantity", "location_id", "datasheet_url", "notes", "image",
+    "quantity", "min_quantity", "location_id", "datasheet_url", "notes",
 ]
 
 PART_SELECT = """
@@ -204,6 +209,7 @@ def _load_part(c, part_id: int) -> dict:
     if not part:
         raise HTTPException(404, "Part not found")
     part["location_path"] = _location_path(c, part["location_id"])
+    part["images"] = _image_names(c, part_id)
     part["links"] = rows(c.execute("SELECT id, label, url FROM part_links WHERE part_id=? ORDER BY id", (part_id,)))
     part["projects"] = rows(c.execute(
         "SELECT pr.id, pr.name, pr.status, pp.quantity, pp.consumed FROM project_parts pp "
@@ -249,6 +255,7 @@ def create_part(data: PartIn):
             f"INSERT INTO parts({','.join(PART_FIELDS)}) VALUES ({','.join('?' * len(PART_FIELDS))})", values)
         part_id = cur.lastrowid
         _save_links(c, part_id, data.links)
+        _save_images(c, part_id, data.image_list())
         if data.quantity:
             c.execute("INSERT INTO stock_log(part_id, delta, reason) VALUES (?,?,?)", (part_id, data.quantity, "initial"))
         return _load_part(c, part_id)
@@ -263,29 +270,36 @@ def get_part(part_id: int):
 @app.put("/api/parts/{part_id}")
 def update_part(part_id: int, data: PartIn):
     with connect() as c:
-        old = row(c.execute("SELECT quantity, image FROM parts WHERE id=?", (part_id,)))
+        old = row(c.execute("SELECT quantity FROM parts WHERE id=?", (part_id,)))
         if not old:
             raise HTTPException(404, "Part not found")
+        old_images = _image_names(c, part_id)
         sets = ",".join(f"{f}=?" for f in PART_FIELDS)
         c.execute(f"UPDATE parts SET {sets}, updated_at=datetime('now') WHERE id=?",
                   [getattr(data, f) for f in PART_FIELDS] + [part_id])
         c.execute("DELETE FROM part_links WHERE part_id=?", (part_id,))
         _save_links(c, part_id, data.links)
+        new_images = data.image_list()
+        # A client that only knows the legacy single `image` must not wipe the other photos.
+        if "images" not in data.model_fields_set and old_images[:1] == new_images[:1]:
+            new_images = old_images
+        _save_images(c, part_id, new_images)
         if data.quantity != old["quantity"]:
             c.execute("INSERT INTO stock_log(part_id, delta, reason) VALUES (?,?,?)",
                       (part_id, data.quantity - old["quantity"], "edit"))
-        if old["image"] and old["image"] != data.image:
-            _delete_image(old["image"])
-        return _load_part(c, part_id)
+        part = _load_part(c, part_id)
+    for name in set(old_images) - set(new_images):
+        _delete_image(name)
+    return part
 
 
 @app.delete("/api/parts/{part_id}", status_code=204)
 def delete_part(part_id: int):
     with connect() as c:
-        old = row(c.execute("SELECT image FROM parts WHERE id=?", (part_id,)))
+        names = _image_names(c, part_id)
         c.execute("DELETE FROM parts WHERE id=?", (part_id,))
-    if old and old["image"]:
-        _delete_image(old["image"])
+    for name in names:
+        _delete_image(name)
 
 
 @app.post("/api/parts/{part_id}/stock")
@@ -298,6 +312,22 @@ def change_stock(part_id: int, data: StockChange):
             raise HTTPException(404, "Part not found")
         c.execute("INSERT INTO stock_log(part_id, delta, reason) VALUES (?,?,?)", (part_id, data.delta, data.reason))
         return _load_part(c, part_id)
+
+
+def _image_names(c, part_id: int) -> list[str]:
+    return [r["name"] for r in rows(c.execute(
+        "SELECT name FROM part_images WHERE part_id=? ORDER BY position, id", (part_id,)))]
+
+
+def _save_images(c, part_id: int, names: list[str]) -> None:
+    for name in names:
+        path = (IMAGE_DIR / name).resolve()
+        if path.parent != IMAGE_DIR or not path.is_file():
+            raise HTTPException(400, f"Unknown image: {name}")
+    c.execute("DELETE FROM part_images WHERE part_id=?", (part_id,))
+    c.executemany("INSERT INTO part_images(part_id, name, position) VALUES (?,?,?)",
+                  [(part_id, n, i) for i, n in enumerate(names)])
+    c.execute("UPDATE parts SET image=? WHERE id=?", (names[0] if names else None, part_id))
 
 
 def _save_links(c, part_id: int, links: list[LinkIn]) -> None:

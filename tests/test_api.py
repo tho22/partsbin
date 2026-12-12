@@ -141,3 +141,34 @@ def test_spa_fallback(client):
     assert "Partsbin" in client.get("/some/deep/link").text
     assert client.get("/api/does-not-exist").status_code == 404
     assert client.get("/sw.js").status_code == 200
+
+
+def test_multiple_images(client):
+    up = lambda: client.post("/api/images", files={"file": ("x.jpg", _jpeg(), "image/jpeg")}).json()["image"]
+    a, b, c = up(), up(), up()
+    part = client.post("/api/parts", json={"name": "Pi 5", "images": [a, b, a]}).json()
+    assert part["images"] == [a, b] and part["image"] == a
+    assert client.get("/api/parts?q=Pi 5").json()[0]["image"] == a
+
+    # Reorder (new cover) and swap one photo: the dropped file is deleted.
+    part = client.put(f"/api/parts/{part['id']}", json={"name": "Pi 5", "images": [c, b]}).json()
+    assert part["images"] == [c, b] and part["image"] == c
+    assert client.get(f"/api/images/{a}").status_code == 404
+
+    # Legacy client sending only the unchanged cover keeps all photos.
+    part = client.put(f"/api/parts/{part['id']}", json={"name": "Pi 5", "image": c}).json()
+    assert part["images"] == [c, b]
+
+    assert client.post("/api/parts", json={"name": "x", "images": ["../partsbin.db"]}).status_code == 400
+    client.delete(f"/api/parts/{part['id']}")
+    assert client.get(f"/api/images/{b}").status_code == 404 and client.get(f"/api/images/{c}").status_code == 404
+
+
+def test_legacy_image_migration(client):
+    from app import db
+    name = client.post("/api/images", files={"file": ("x.jpg", _jpeg(), "image/jpeg")}).json()["image"]
+    with db.connect() as conn:
+        pid = conn.execute("INSERT INTO parts(name, image) VALUES ('old', ?)", (name,)).lastrowid
+    db.init_db()
+    db.init_db()
+    assert client.get(f"/api/parts/{pid}").json()["images"] == [name]

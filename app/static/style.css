@@ -140,6 +140,18 @@ textarea { min-height: 80px; resize: vertical; }
 .stock .qty { font-size: 2.2rem; min-width: 80px; text-align: center; }
 
 .hero { width: 100%; max-height: 320px; object-fit: contain; border-radius: var(--radius); background: #000; }
+.gallery .strip { display: flex; gap: 6px; overflow-x: auto; margin-top: 6px; }
+.gallery .strip .thumb { cursor: pointer; opacity: .6; flex: none; }
+.gallery .strip .thumb.active { opacity: 1; outline: 2px solid var(--accent); }
+.photo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
+.photo-grid:empty { display: none; }
+.photo-grid figure { position: relative; margin: 0; aspect-ratio: 1; }
+.photo-grid img { width: 100%; height: 100%; object-fit: cover; border-radius: var(--radius); background: #000; }
+.photo-grid button, .photo-grid .cover { position: absolute; top: 4px; padding: 2px 7px; min-height: 0; border-radius: 999px;
+  background: rgba(0, 0, 0, .6); color: #fff; border: 0; font-size: 14px; line-height: 1.4; }
+.photo-grid [data-cover], .photo-grid .cover { left: 4px; }
+.photo-grid .cover { color: gold; }
+.photo-grid .rm { right: 4px; }
 dl.props { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 0; }
 dl.props dt { color: var(--muted); }
 dl.props dd { margin: 0; overflow-wrap: anywhere; }

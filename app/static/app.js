@@ -83,15 +83,32 @@ function locationOptions(locs, selected) {
     ...locs.map((l) => html`<option value="${l.id}" ${l.id === selected ? raw("selected") : ""}>${l.path}</option>`)];
 }
 
-function pickImage({ capture = true } = {}) {
+function pickImages({ capture = true, multiple = false } = {}) {
   return new Promise((resolve) => {
     const input = document.createElement("input");
     input.type = "file";
     input.accept = "image/*";
+    input.multiple = multiple;
     if (capture) input.capture = "environment";
-    input.onchange = () => resolve(input.files[0] || null);
+    input.onchange = () => resolve([...input.files]);
     input.click();
   });
+}
+const pickImage = async (opts) => (await pickImages(opts))[0] || null;
+
+// Hero photo plus a strip of thumbnails that switch it.
+function gallery(images) {
+  if (!images.length) return "";
+  return html`<div class="gallery"><a id="hero-link" href="${imgUrl(images[0])}" target="_blank" rel="noopener">
+      <img class="hero" id="hero-img" src="${imgUrl(images[0])}" alt=""></a>
+    ${images.length > 1 ? html`<div class="strip">${images.map((n, i) => html`<img class="thumb ${i ? "" : "active"}"
+      data-img="${n}" src="${imgUrl(n)}" alt="" loading="lazy">`)}</div>` : ""}</div>`;
+}
+function bindGallery() {
+  $$("[data-img]").forEach((t) => (t.onclick = () => {
+    $("#hero-img").src = $("#hero-link").href = imgUrl(t.dataset.img);
+    $$("[data-img]").forEach((x) => x.classList.toggle("active", x === t));
+  }));
 }
 
 async function uploadImage(blob) {
@@ -201,7 +218,7 @@ async function partView(id) {
   const p = await api(`/parts/${id}`);
   const available = p.quantity - p.reserved;
   render(html`
-    ${p.image ? html`<img class="hero" src="${imgUrl(p.image)}" alt="">` : ""}
+    ${gallery(p.images)}
     <h1>${icon(p.category)} ${p.name}</h1>
     <div class="card">
       <div class="stock">
@@ -254,6 +271,7 @@ async function partView(id) {
     await api(`/parts/${id}/stock`, { json: { delta, reason: delta > 0 ? "added" : "taken" } });
     partView(id);
   };
+  bindGallery();
   $$("[data-delta]").forEach((b) => (b.onclick = () => change(+b.dataset.delta)));
   $$("[data-delta-ask]").forEach((b) => (b.onclick = () => {
     const n = parseInt(prompt(b.dataset.deltaAsk === "+" ? "Add how many?" : "Remove how many?"), 10);
@@ -288,20 +306,20 @@ async function partFormView(id, params) {
   if (id) p = await api(`/parts/${id}`);
   else {
     p = { name: "", category: "other", value: "", package: "", manufacturer: "", mpn: "", description: "", quantity: 1,
-      min_quantity: 0, location_id: null, datasheet_url: "", notes: "", image: null, links: [], ...(state.draft || {}) };
+      min_quantity: 0, location_id: null, datasheet_url: "", notes: "", images: [], links: [], ...(state.draft || {}) };
     state.draft = null;
     const locParam = params?.get("location");
     if (locParam) p.location_id = +locParam;
   }
-  let image = p.image;
+  const images = [...p.images];
   const linksText = p.links.map((l) => (l.label ? `${l.label} ${l.url}` : l.url)).join("\n");
 
   render(html`
     <h1>${id ? "Edit part" : "New part"}</h1>
     <form class="stack" id="pf">
-      <div id="img-box">${image ? html`<img class="hero" src="${imgUrl(image)}" alt="">` : ""}</div>
-      <div class="actions"><button type="button" id="photo">📷 ${image ? "Replace photo" : "Add photo"}</button>
-        ${image ? html`<button type="button" id="rmphoto">Remove photo</button>` : ""}</div>
+      <div id="img-box" class="photo-grid"></div>
+      <div class="actions"><button type="button" id="photo">📷 Take photo</button>
+        <button type="button" id="photo-pick">🖼️ Choose photos</button></div>
       <label>Name<input name="name" required value="${p.name}"></label>
       <div class="grid2">
         <label>Category<select name="category">${meta.categories.map((c) => html`<option ${c === p.category ? raw("selected") : ""}>${c}</option>`)}</select></label>
@@ -328,14 +346,26 @@ async function partFormView(id, params) {
     </form>
   `);
 
-  $("#photo").onclick = async () => {
-    const file = await pickImage();
-    if (!file) return;
-    image = await uploadImage(file);
-    $("#img-box").innerHTML = html`<img class="hero" src="${imgUrl(image)}" alt="">`.s;
+  // First photo is the cover shown in lists; ★ moves a photo to the front.
+  const drawPhotos = () => {
+    $("#img-box").innerHTML = images.map((n, i) => html`<figure>
+      <a href="${imgUrl(n)}" target="_blank" rel="noopener"><img src="${imgUrl(n)}" alt=""></a>
+      ${i ? html`<button type="button" data-cover="${i}" title="Make cover">☆</button>` : html`<span class="cover" title="Cover">★</span>`}
+      <button type="button" data-rm="${i}" class="rm" title="Remove photo">✕</button></figure>`.s).join("");
+    $$("[data-cover]").forEach((b) => (b.onclick = () => { images.unshift(...images.splice(+b.dataset.cover, 1)); drawPhotos(); }));
+    $$("[data-rm]").forEach((b) => (b.onclick = () => { images.splice(+b.dataset.rm, 1); drawPhotos(); }));
   };
-  const rm = $("#rmphoto");
-  if (rm) rm.onclick = () => { image = null; $("#img-box").innerHTML = ""; rm.remove(); };
+  drawPhotos();
+  const addPhotos = async (files) => {
+    if (!files.length) return;
+    toast(files.length > 1 ? `Uploading ${files.length} photos…` : "Uploading…");
+    for (const file of files) {
+      try { images.push(await uploadImage(file)); } catch (e) { toast(`Upload failed: ${e.message}`); }
+      drawPhotos();
+    }
+  };
+  $("#photo").onclick = async () => addPhotos(await pickImages());
+  $("#photo-pick").onclick = async () => addPhotos(await pickImages({ capture: false, multiple: true }));
 
   $("#pf").onsubmit = async (e) => {
     e.preventDefault();
@@ -345,7 +375,7 @@ async function partFormView(id, params) {
       return m ? { label: m[1], url: m[2] } : { label: "", url: line };
     });
     const body = {
-      ...f, links, image,
+      ...f, links, images,
       quantity: parseInt(f.quantity, 10) || 0,
       min_quantity: parseInt(f.min_quantity, 10) || 0,
       location_id: f.location_id ? +f.location_id : null,
@@ -532,7 +562,7 @@ async function captureView(params) {
 
     const imagePromise = uploadImage(blob);
     if (!meta.recognition) {
-      state.draft = { image: await imagePromise };
+      state.draft = { images: [await imagePromise] };
       newPart();
       return;
     }
@@ -548,7 +578,7 @@ async function captureView(params) {
       const image = await imagePromise.catch(() => null);
       result.innerHTML = html`<div class="card">⚠️ ${e.message}
         <div class="actions"><button id="manual-new">Create part manually</button></div></div>`.s;
-      $("#manual-new").onclick = () => { state.draft = { image }; newPart(); };
+      $("#manual-new").onclick = () => { state.draft = { images: image ? [image] : [] }; newPart(); };
       return;
     }
     if (stopped) return;
@@ -584,7 +614,7 @@ async function captureView(params) {
     if (!rec.candidates.length) {
       result.innerHTML = html`<div class="card"><img class="hero" src="${preview}" alt="">
         <p>Nothing identified. ${rec.hint}</p><div class="actions"><button id="manual-new">Create part manually</button></div></div>`.s;
-      $("#manual-new").onclick = () => { state.draft = { image }; newPart(); };
+      $("#manual-new").onclick = () => { state.draft = { images: image ? [image] : [] }; newPart(); };
       return;
     }
     result.innerHTML = html`
@@ -610,7 +640,7 @@ async function captureView(params) {
       state.draft = {
         name: c.name, category: c.category, value: c.value, package: c.package, manufacturer: c.manufacturer,
         mpn: c.mpn, description: c.description, quantity: c.quantity, datasheet_url: c.datasheet_url,
-        notes: c.markings ? `Markings: ${c.markings}` : "", image,
+        notes: c.markings ? `Markings: ${c.markings}` : "", images: image ? [image] : [],
       };
       newPart();
     }));

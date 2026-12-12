@@ -78,6 +78,15 @@ CREATE TABLE IF NOT EXISTS projects (
     created_at  TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+-- Photos of a part in display order; position 0 is the cover, mirrored in parts.image for list views.
+CREATE TABLE IF NOT EXISTS part_images (
+    id       INTEGER PRIMARY KEY,
+    part_id  INTEGER NOT NULL REFERENCES parts(id) ON DELETE CASCADE,
+    name     TEXT NOT NULL,
+    position INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_part_images_part ON part_images(part_id, position);
+
 -- Parts reserved for (or already consumed by) a project.
 CREATE TABLE IF NOT EXISTS project_parts (
     id         INTEGER PRIMARY KEY,
@@ -104,6 +113,10 @@ def init_db() -> None:
     IMAGE_DIR.mkdir(parents=True, exist_ok=True)
     with connect() as conn:
         conn.executescript(SCHEMA)
+        # Migrate single-photo parts from before part_images existed (idempotent).
+        conn.execute(
+            "INSERT INTO part_images(part_id, name, position) SELECT id, image, 0 FROM parts "
+            "WHERE image IS NOT NULL AND id NOT IN (SELECT part_id FROM part_images)")
 
 
 @contextmanager
