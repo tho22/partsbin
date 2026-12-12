@@ -54,8 +54,12 @@ print("stack updated")
 EOF
 
 echo "==> Waiting for health check"
-ssh "$DOCKER_HOST_SSH" 'for i in $(seq 1 30); do
-  s=$(docker inspect -f "{{if .State.Health}}{{.State.Health.Status}}{{end}}" partsbin 2>/dev/null)
-  [ "$s" = healthy ] && { echo "partsbin is healthy ($(cat /opt/partsbin/REVISION))"; exit 0; }
+# Portainer may recreate the container after the API call returns: only accept a healthy container that
+# runs the revision just built, not the old one that is still up.
+ssh "$DOCKER_HOST_SSH" "rev=$rev"'; for i in $(seq 1 40); do
+  # Read only this one variable: the container environment also holds secrets.
+  st=$(docker inspect -f "{{if .State.Health}}{{.State.Health.Status}}{{end}}" partsbin 2>/dev/null)
+  [ "$st" = healthy ] && [ "$(docker exec partsbin printenv PARTSBIN_REVISION 2>/dev/null)" = "$rev" ] \
+    && { echo "partsbin is healthy ($rev)"; exit 0; }
   sleep 3
-done; echo "partsbin did not become healthy" >&2; docker logs --tail 30 partsbin; exit 1'
+done; echo "partsbin did not become healthy on $rev" >&2; docker logs --tail 30 partsbin; exit 1'
