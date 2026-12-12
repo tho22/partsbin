@@ -25,7 +25,7 @@ git archive --format=tar HEAD | ssh "$DOCKER_HOST_SSH" \
   "rm -rf $REMOTE_DIR.new && mkdir -p $REMOTE_DIR.new && tar -x -C $REMOTE_DIR.new \
    && echo $rev > $REMOTE_DIR.new/REVISION \
    && rm -rf $REMOTE_DIR && mv $REMOTE_DIR.new $REMOTE_DIR \
-   && docker build -q -t partsbin:latest -t partsbin:$rev $REMOTE_DIR"
+   && docker build -q --build-arg REVISION=$rev -t partsbin:latest -t partsbin:$rev $REMOTE_DIR"
 
 echo "==> Redeploying Portainer stack $PORTAINER_STACK_ID"
 PORTAINER_URL="$PORTAINER_URL" PORTAINER_STACK_ID="$PORTAINER_STACK_ID" \

@@ -216,3 +216,4 @@ dl.props dd { margin: 0; overflow-wrap: anywhere; }
   body { padding: 0; background: #fff; }
   .label { border: 1px solid #000; break-inside: avoid; }
 }
+.version { text-align: center; font-size: 12px; margin-top: 24px; }

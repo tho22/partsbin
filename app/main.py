@@ -109,7 +109,8 @@ FROM parts p LEFT JOIN locations l ON l.id = p.location_id
 
 @app.get("/api/meta")
 def meta():
-    return {"categories": CATEGORIES, "recognition": rec.is_enabled(), "provider": rec.provider_label()}
+    return {"categories": CATEGORIES, "recognition": rec.is_enabled(), "provider": rec.provider_label(),
+            "version": os.environ.get("PARTSBIN_REVISION", "dev")}
 
 
 @app.get("/api/stats")
@@ -612,7 +613,17 @@ def manifest():
     return FileResponse(STATIC_DIR / "manifest.webmanifest", media_type="application/manifest+json")
 
 
-app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+class RevalidatingStaticFiles(StaticFiles):
+    """Static files without heuristic browser caching: without Cache-Control, phones keep serving an old
+    app.js for hours after a deploy. no-cache still allows cheap 304 revalidation via ETag."""
+
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
+app.mount("/static", RevalidatingStaticFiles(directory=STATIC_DIR), name="static")
 
 
 @app.get("/{path:path}")

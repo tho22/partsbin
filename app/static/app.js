@@ -166,8 +166,8 @@ document.getElementById("search-form").addEventListener("submit", (e) => {
 // ------------------------------------------------------------ home
 
 async function homeView() {
-  const [stats, recent, low] = await Promise.all([
-    api("/stats"), api("/parts?limit=8"), api("/parts?low_stock=true&limit=20"),
+  const [stats, recent, low, meta] = await Promise.all([
+    api("/stats"), api("/parts?limit=8"), api("/parts?low_stock=true&limit=20"), getMeta(),
   ]);
   render(html`
     <div class="card stats">
@@ -182,6 +182,7 @@ async function homeView() {
     ${low.length ? html`<h2>Running low</h2><div class="card"><ul class="list">${low.map((p) => partRow(p))}</ul></div>` : ""}
     <h2>Recently changed</h2>
     <div class="card">${recent.length ? html`<ul class="list">${recent.map((p) => partRow(p))}</ul>` : html`<p class="empty">No parts yet. Start by capturing one!</p>`}</div>
+    <p class="muted version">Partsbin ${meta.version}</p>
   `);
 }
 

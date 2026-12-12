@@ -15,5 +15,9 @@ USER partsbin
 VOLUME /data
 EXPOSE 8000
 
+# Git revision shown in the app (set by deploy/deploy.sh); last so it does not invalidate earlier layers.
+ARG REVISION=dev
+ENV PARTSBIN_REVISION=$REVISION
+
 HEALTHCHECK --interval=60s --timeout=5s CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/meta')"
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*"]

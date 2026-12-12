@@ -172,3 +172,8 @@ def test_legacy_image_migration(client):
     db.init_db()
     db.init_db()
     assert client.get(f"/api/parts/{pid}").json()["images"] == [name]
+
+
+def test_static_files_revalidate(client):
+    assert client.get("/static/app.js").headers["cache-control"] == "no-cache"
+    assert client.get("/api/meta").json()["version"]

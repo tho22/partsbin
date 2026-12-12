@@ -1,6 +1,6 @@
 // Minimal service worker: cache the app shell so the PWA starts offline-capable.
 // API calls always go to the network; inventory data is never served stale.
-const CACHE = "partsbin-shell-v12";
+const CACHE = "partsbin-shell-v13";
 const SHELL = ["/", "/static/style.css", "/static/app.js", "/static/supvan.js", "/manifest.webmanifest", "/static/icons/icon.svg"];
 
 self.addEventListener("install", (e) => {
@@ -20,7 +20,7 @@ self.addEventListener("fetch", (e) => {
   if (e.request.method !== "GET" || url.origin !== location.origin || url.pathname.startsWith("/api/")) return;
   // Network first, cache as fallback, so updates show up immediately when online.
   e.respondWith(
-    fetch(e.request)
+    fetch(e.request, { cache: "no-cache" }) // always revalidate, never a heuristically cached app.js
       .then((res) => {
         const copy = res.clone();
         if (res.ok && SHELL.includes(url.pathname)) caches.open(CACHE).then((c) => c.put(e.request, copy));
