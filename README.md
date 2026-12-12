@@ -1,5 +1,7 @@
 # Partsbin
 
+[![CI](https://github.com/tho22/partsbin/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/tho22/partsbin/actions/workflows/ci.yml)
+
 Self-hosted, mobile-first inventory for electronic components — from resistors through ESP boards to
 Raspberry Pis. Runs as a single Docker container and is used from the phone as an installable PWA.
 
