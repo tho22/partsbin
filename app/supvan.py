@@ -14,7 +14,9 @@ from __future__ import annotations
 import base64
 import ctypes
 import ctypes.util
+import functools
 import io
+import re
 from dataclasses import dataclass
 
 import segno
@@ -24,6 +26,8 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 DOTS_PER_MM = 8          # default; the printer reports its own value via command 0x22 (dots/mm x 100)
 LINE_DOTS = 96           # fMaxDotValue for E11/E12: one print line = 96 dots = 12 bytes
 BPL = LINE_DOTS // 8
+SUB_RATIO = 0.75         # subtitle font size relative to the title
+TITLE_LINE_GAP = 1       # extra dots between wrapped title lines
 LENGTH_TRIM_MM = 4       # the app prints mMatLength = label length - 4 mm and centres it via margins
 MIN_MARGIN = 4
 
@@ -128,18 +132,66 @@ def compress_lzma(data: bytes) -> bytes:
 
 # ============================================================ label rendering
 
+# DejaVu Sans covers symbols such as Ω, µ and ± that Pillow's bundled default font lacks.
+FONT_PATHS = ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",)
+
+
+@functools.lru_cache(maxsize=64)
 def _font(size: int) -> ImageFont.FreeTypeFont:
+    for path in FONT_PATHS:
+        try:
+            return ImageFont.truetype(path, size)
+        except OSError:
+            continue
     return ImageFont.load_default(size=size)
 
 
-def _fit_text(draw: ImageDraw.ImageDraw, text: str, max_w: int, start: int, min_size: int = 10):
-    size = start
-    while size > min_size and draw.textlength(text, font=_font(size)) > max_w:
-        size -= 1
-    font = _font(size)
+def _truncate(draw: ImageDraw.ImageDraw, text: str, font, max_w: int) -> str:
     while text and draw.textlength(text, font=font) > max_w:
         text = text[:-1]
-    return text, font
+    return text
+
+
+def _wrap(draw: ImageDraw.ImageDraw, text: str, font, max_w: int, max_lines: int) -> list[str] | None:
+    """Greedy wrap at spaces and after hyphens; None if it needs more than max_lines lines."""
+    tokens = [t for t in re.split(r"(?<=[ \-/])", text) if t]
+    lines: list[str] = []
+    cur = ""
+    for tok in tokens:
+        if cur and draw.textlength((cur + tok).rstrip(), font=font) > max_w:
+            lines.append(cur.rstrip())
+            cur = tok.lstrip()
+        else:
+            cur += tok
+    if cur.strip():
+        lines.append(cur.rstrip())
+    if len(lines) > max_lines or any(draw.textlength(line, font=font) > max_w for line in lines):
+        return None
+    return lines
+
+
+def _layout_text(draw: ImageDraw.ImageDraw, title: str, subtitle: str, max_w: int, max_h: int,
+                 title_start: int, sub_start: int, gap: int, min_size: int = 10):
+    """Largest title size (one or two lines) that fits with the subtitle below it.
+
+    The subtitle is never larger than SUB_RATIO x the title, so a long name stays the dominant line.
+    Returns (title_lines, title_font, sub_text, sub_font).
+    """
+    for size in range(title_start, min_size - 1, -1):
+        font = _font(size)
+        line_h = font.getbbox("Ag")[3]
+        sub_size = max(min_size, min(sub_start, round(size * SUB_RATIO)))
+        sub_f = _font(sub_size) if subtitle else None
+        sub_h = sub_f.getbbox("Ag")[3] + gap if sub_f else 0
+        for n in (1, 2):
+            lines = _wrap(draw, title, font, max_w, n)
+            if lines and n * line_h + (n - 1) * TITLE_LINE_GAP + sub_h <= max_h:
+                sub_t = _truncate(draw, subtitle, sub_f, max_w) if sub_f else ""
+                return lines, font, sub_t, sub_f
+    font = _font(min_size)
+    sub_f = _font(min_size) if subtitle else None
+    lines = _wrap(draw, title, font, max_w, 2) or [_truncate(draw, title, font, max_w)]
+    return lines, font, _truncate(draw, subtitle, sub_f, max_w) if sub_f else "", sub_f
 
 
 def render_label(payload: str, title: str, subtitle: str, width_mm: float, length_mm: float,
@@ -147,7 +199,7 @@ def render_label(payload: str, title: str, subtitle: str, width_mm: float, lengt
     """Landscape image of the printable area as it should look when read: QR left, text right.
 
     Like the vendor app, the printable length is the label length minus LENGTH_TRIM_MM; the image is
-    at most LINE_DOTS high.
+    at most LINE_DOTS high. A long title wraps onto a second line before it is shrunk.
     """
     w = max(16, min(LINE_DOTS, round(width_mm * dots_per_mm)))
     length = max(w, round((length_mm - LENGTH_TRIM_MM) * dots_per_mm))
@@ -167,15 +219,18 @@ def render_label(payload: str, title: str, subtitle: str, width_mm: float, lengt
     if subtitle == title:
         subtitle = ""
     if max_w > 10:
-        title_t, title_f = _fit_text(draw, title, max_w, start=int(w * 0.36))
-        sub_t, sub_f = _fit_text(draw, subtitle, max_w, start=int(w * 0.2)) if subtitle else ("", None)
+        gap = margin
+        lines, title_f, sub_t, sub_f = _layout_text(
+            draw, title, subtitle, max_w, w - 2 * margin,
+            title_start=int(w * 0.36), sub_start=int(w * 0.2), gap=gap)
         th = title_f.getbbox("Ag")[3]
-        sh = sub_f.getbbox("Ag")[3] if sub_f else 0
-        gap = margin if sub_t else 0
-        y = (w - th - sh - gap) // 2
-        draw.text((tx, y), title_t, font=title_f, fill=0)
+        block_h = len(lines) * th + (len(lines) - 1) * TITLE_LINE_GAP
+        sh = sub_f.getbbox("Ag")[3] + gap if sub_t else 0
+        y = (w - block_h - sh) // 2
+        for i, line in enumerate(lines):
+            draw.text((tx, y + i * (th + TITLE_LINE_GAP)), line, font=title_f, fill=0)
         if sub_t:
-            draw.text((tx, y + th + gap), sub_t, font=sub_f, fill=0)
+            draw.text((tx, y + block_h + gap), sub_t, font=sub_f, fill=0)
     return img.point(lambda v: 0 if v < 128 else 255, mode="1")
 
 

@@ -255,7 +255,7 @@ async function partView(id) {
         <span class="badge">${pr.consumed ? "used" : "reserved"} ${pr.quantity}</span></a></li>`)}
     </ul></div>` : ""}
     <h2>Label</h2>
-    <div class="card"><div class="label"><img src="/api/qr/part/${p.id}.svg" alt="QR"><div><b>${p.name}</b><small>${p.value} ${p.package}</small></div></div>
+    <div class="card">${labelPreview("part", p.id)}
       ${SupvanPrinter.isSupported() ? html`<div class="actions no-print">${printerButton("bt-print")}</div>` : ""}</div>
     ${p.history.length ? html`<h2>History</h2><div class="card"><ul class="list">
       ${p.history.map((h) => html`<li><div class="row"><span class="qty">${h.delta > 0 ? "+" : ""}${h.delta}</span>
@@ -712,7 +712,7 @@ async function locationView(id) {
       <button id="del" class="danger">🗑️</button>
     </div>
     <h2>Label</h2>
-    <div class="card"><div class="label"><img src="/api/qr/location/${id}.svg" alt="QR"><div><b>${loc.name}</b><small>${loc.path}</small></div></div>
+    <div class="card">${labelPreview("location", id)}
       <div class="actions no-print"><button id="print">🖨️ Print</button>${printerButton("bt-print")}</div></div>
   `);
   $("#bt-print") && ($("#bt-print").onclick = () => printLabels([{ kind: "location", id }]));
@@ -802,6 +802,12 @@ async function connectPrinter(showAll = false) {
 function jobUrl(kind, id, s = printSettings()) {
   return `/printer/supvan/${kind}/${id}?width_mm=${s.widthMm}&length_mm=${s.lengthMm}&density=${s.density}`
     + `&flip=${!!s.flip}&dpm=${printerState.dpm}`;
+}
+
+/** The label exactly as the printer renders it (same server-side image as the print job). */
+function labelPreview(kind, id, s = printSettings()) {
+  const src = `/api/printer/supvan/${kind}/${id}.png?width_mm=${s.widthMm}&length_mm=${s.lengthMm}&dpm=${printerState.dpm}`;
+  return html`<img class="label-png" src="${src}" alt="Label preview" style="--label-len:${s.lengthMm - 4}mm">`;
 }
 
 /** Print labels for [{kind, id}] one after another. */

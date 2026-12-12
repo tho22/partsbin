@@ -75,3 +75,14 @@ def test_print_job_endpoint(client):
     assert png.status_code == 200 and png.content[:4] == b"\x89PNG"
     assert client.get("/api/printer/supvan/location/99999").status_code == 404
     assert client.get(f"/api/printer/supvan/location/{loc['id']}?dpm=20").status_code == 422
+
+
+def test_long_title_wraps_instead_of_shrinking_below_subtitle():
+    from PIL import Image, ImageDraw
+
+    draw = ImageDraw.Draw(Image.new("L", (288, 96)))
+    lines, title_f, sub_t, sub_f = supvan._layout_text(
+        draw, "INMP441 I2S-MEMS-Mikrofonmodul", "Modul", max_w=180, max_h=84,
+        title_start=34, sub_start=19, gap=6)
+    assert lines == ["INMP441 I2S-MEMS-", "Mikrofonmodul"]
+    assert sub_t == "Modul" and sub_f.size < title_f.size
