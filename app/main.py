@@ -581,6 +581,8 @@ def _load_project(c, project_id: int) -> dict:
         "WHERE pp.project_id=? ORDER BY p.name", (project_id,)))
     pr["links"] = rows(c.execute(
         "SELECT id, label, url FROM project_links WHERE project_id=? ORDER BY id", (project_id,)))
+    for link in pr["links"]:  # repository host kind (also self-hosted ones), from the URL alone
+        link["kind"] = (repo.parse(link["url"]) or {}).get("kind")
     pr["files"] = rows(c.execute(
         "SELECT id, filename, size, created_at FROM project_files WHERE project_id=? ORDER BY filename, id",
         (project_id,)))

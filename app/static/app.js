@@ -951,7 +951,7 @@ async function projectView(id) {
       <div class="actions end"><button id="del" type="button" class="danger">🗑️ Delete</button><button class="primary">Save</button></div>
     </form>
     ${pr.links.length ? html`<h2>Links</h2><div class="card"><ul class="list">
-      ${pr.links.map((l) => html`<li><a href="${l.url}" target="_blank" rel="noopener">${linkIcon(l.url)}
+      ${pr.links.map((l) => html`<li><a href="${l.url}" target="_blank" rel="noopener">${linkIcon(l.url, l.kind)}
         <span class="grow"><span class="title">${l.label || hostOf(l.url)}</span><span class="sub">${l.url}</span></span></a></li>`)}
     </ul></div>` : ""}
     ${pr.links.length ? html`<div id="repo-section"><h2>Repository files</h2>
@@ -1070,7 +1070,9 @@ function formatSize(bytes) {
 }
 
 const hostOf = (url) => { try { return new URL(url).host; } catch { return url; } };
-function linkIcon(url) {
+// kind: repository host type the server recognized (covers configured self-hosted instances).
+function linkIcon(url, kind) {
+  if (REPO_ICONS[kind]) return REPO_ICONS[kind];
   const host = hostOf(url);
   if (/(^|\.)github\.com$/.test(host)) return "🐙";
   if (/(^|\.)gitlab\.com$/.test(host)) return "🦊";
@@ -1121,7 +1123,7 @@ async function loadRepoFiles(projectId) {
   if (!box.isConnected) return; // navigated away meanwhile
   if (!repos.length) { $("#repo-section").remove(); return; }
   box.innerHTML = repos.map((r) => html`
-    <div class="repo-head">${REPO_ICONS[r.kind] || linkIcon(r.url)} <a href="${r.url}" target="_blank" rel="noopener">${r.path || r.url}</a>
+    <div class="repo-head">${linkIcon(r.url, r.kind)} <a href="${r.url}" target="_blank" rel="noopener">${r.path || r.url}</a>
       ${r.host && !["GitHub", "GitLab", "Codeberg"].includes(r.host) ? html`<span class="muted">${r.host}</span>` : ""}
       ${r.branch ? html`<span class="badge">${r.branch} @ ${r.sha.slice(0, 7)}</span>` : ""}</div>
     ${r.error ? html`<p class="empty">⚠️ ${r.error}</p>` : r.files.length ? html`<ul class="list">

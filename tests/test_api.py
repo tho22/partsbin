@@ -402,3 +402,11 @@ def test_bad_git_host_config_keeps_builtin_hosts(monkeypatch):
     assert repo.parse("https://svn.example.org/me/board") is None
     monkeypatch.setenv("PARTSBIN_GIT_HOSTS", "gitea=https://github.com")  # built-in hosts cannot be redefined
     assert repo.parse("https://github.com/me/board")["kind"] == "github"
+
+
+def test_project_links_carry_repo_kind(client, monkeypatch):
+    monkeypatch.setenv("PARTSBIN_GIT_HOSTS", "gitea=http://gitea.lan:3000")
+    pr = client.post("/api/projects", json={"name": "Kinds", "links": [
+        {"url": "http://gitea.lan:3000/me/board"}, {"url": "https://gitlab.com/g/sub/board"},
+        {"url": "https://shop.example.com/cart"}]}).json()
+    assert [link["kind"] for link in pr["links"]] == ["gitea", "gitlab", None]
