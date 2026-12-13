@@ -954,7 +954,7 @@ async function projectView(id) {
       ${pr.links.map((l) => html`<li><a href="${l.url}" target="_blank" rel="noopener">${linkIcon(l.url)}
         <span class="grow"><span class="title">${l.label || hostOf(l.url)}</span><span class="sub">${l.url}</span></span></a></li>`)}
     </ul></div>` : ""}
-    ${pr.links.some((l) => isGithubRepo(l.url)) ? html`<h2>Repository files</h2>
+    ${pr.links.some((l) => isRepoLink(l.url)) ? html`<h2>Repository files</h2>
       <div class="card" id="repo-files"><p class="empty">Loading repository…</p></div>` : ""}
     <h2>Files</h2>
     <div class="card">${pr.files.length ? html`<ul class="list">
@@ -1073,6 +1073,8 @@ const hostOf = (url) => { try { return new URL(url).host; } catch { return url; 
 function linkIcon(url) {
   const host = hostOf(url);
   if (/(^|\.)github\.com$/.test(host)) return "🐙";
+  if (/(^|\.)gitlab\.com$/.test(host)) return "🦊";
+  if (/(^|\.)codeberg\.org$/.test(host)) return "🏔️";
   if (/gitlab|codeberg|gitea|forgejo|bitbucket|sourcehut|^git\./.test(host) || /\.git$/.test(url)) return "🌿";
   return "🔗";
 }
@@ -1103,8 +1105,8 @@ async function projectFileView(projectId, fileId) {
 
 // ------------------------------------------------------------ repository files
 
-const GITHUB_REPO_RE = /^https?:\/\/(www\.)?github\.com\/[\w.-]+\/[\w.-]+(\.git)?(\/tree\/[^/]+(\/.*)?)?\/?$/;
-const isGithubRepo = (url) => GITHUB_REPO_RE.test(url.trim());
+// Repository links the server can list (it does the exact URL parsing): two or more path segments.
+const isRepoLink = (url) => /^https?:\/\/(www\.)?(github\.com|gitlab\.com|codeberg\.org)\/[^/]+\/[^/]+/.test(url.trim());
 const encodePath = (path) => path.split("/").map(encodeURIComponent).join("/");
 const repoFileUrl = (projectId, r, path) => `/api/projects/${projectId}/repos/${r.link_id}/${r.sha}/${encodePath(path)}`;
 const repoFileHref = (projectId, r, path) => (VIEWABLE.has(fileExt(path))
@@ -1118,12 +1120,12 @@ async function loadRepoFiles(projectId) {
   catch (e) { box.innerHTML = html`<p class="empty">⚠️ ${e.message}</p>`.s; return; }
   if (!box.isConnected) return; // navigated away meanwhile
   box.innerHTML = repos.map((r) => html`
-    <div class="repo-head">${linkIcon(r.url)} <a href="${r.url}" target="_blank" rel="noopener">${r.owner ? `${r.owner}/${r.repo}` : r.url}</a>
+    <div class="repo-head">${linkIcon(r.url)} <a href="${r.url}" target="_blank" rel="noopener">${r.path || r.url}</a>
       ${r.branch ? html`<span class="badge">${r.branch} @ ${r.sha.slice(0, 7)}</span>` : ""}</div>
     ${r.error ? html`<p class="empty">⚠️ ${r.error}</p>` : r.files.length ? html`<ul class="list">
       ${r.files.map((f) => html`<li><a href="${repoFileHref(projectId, r, f.path)}" ${VIEWABLE.has(fileExt(f.path)) ? "" : raw('target="_blank" rel="noopener"')}>
         ${fileIcon(f.path)} <span class="grow"><span class="title">${f.path.slice(f.path.lastIndexOf("/") + 1)}</span>
-        <span class="sub">${dirOf(f.path) || "/"} · ${formatSize(f.size)}</span></span></a></li>`)}
+        <span class="sub">${[dirOf(f.path) || "/", f.size == null ? "" : formatSize(f.size)].filter(Boolean).join(" · ")}</span></span></a></li>`)}
     </ul>${r.truncated ? html`<p class="muted">Repository too large, list is incomplete.</p>` : ""}`
     : html`<p class="empty">No SVG, image, PDF or KiCad files in this repository.</p>`}`.s).join("");
 }

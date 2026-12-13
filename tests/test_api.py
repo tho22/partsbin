@@ -235,24 +235,24 @@ def test_project_repo_files(client, monkeypatch):
     sha = "a" * 40
     calls = []
 
-    def fake_get(url, accept="", limit=0):
+    def fake_request(url, provider, accept="", limit=0):
         calls.append(url)
         if url.endswith("/repos/me/board"):
-            return _json.dumps({"default_branch": "main"}).encode()
+            return _json.dumps({"default_branch": "main"}).encode(), {}
         if url.endswith("/commits/main"):
-            return sha.encode()
+            return sha.encode(), {}
         if f"/git/trees/{sha}" in url:
             return _json.dumps({"sha": "t" * 40, "truncated": False, "tree": [
                 {"type": "blob", "path": "hw/board.kicad_sch", "size": 10},
                 {"type": "blob", "path": "hw/wiring.svg", "size": 20},
                 {"type": "blob", "path": "fw/main.c", "size": 30},
                 {"type": "tree", "path": "hw"},
-            ]}).encode()
+            ]}).encode(), {}
         if url == f"https://raw.githubusercontent.com/me/board/{sha}/hw/wiring.svg":
-            return b"<svg/>"
+            return b"<svg/>", {}
         raise AssertionError(url)
 
-    monkeypatch.setattr(repo, "_get", fake_get)
+    monkeypatch.setattr(repo, "_request", fake_request)
     monkeypatch.setattr(repo, "_listings", {})
     pr = client.post("/api/projects", json={"name": "Board", "links": [
         {"label": "Git", "url": "https://github.com/me/board"}, {"label": "Shop", "url": "https://shop.example"}]}).json()
@@ -288,5 +288,70 @@ def test_repo_url_parsing():
 
     assert repo.parse("https://github.com/me/board.git")["repo"] == "board"
     assert repo.parse("https://github.com/me/board/tree/dev/hw/") == {
-        "owner": "me", "repo": "board", "branch": "dev", "subdir": "hw"}
-    assert repo.parse("https://gitlab.com/me/board") is None
+        "host": "GitHub", "owner": "me", "repo": "board", "path": "me/board", "branch": "dev", "subdir": "hw"}
+    gl = repo.parse("https://gitlab.com/group/sub/board/-/tree/main/pcb")
+    assert (gl["host"], gl["path"], gl["repo"], gl["branch"], gl["subdir"]) == (
+        "GitLab", "group/sub/board", "board", "main", "pcb")
+    assert repo.parse("https://gitlab.com/group/board.git")["path"] == "group/board"
+    cb = repo.parse("https://codeberg.org/me/board/src/branch/dev/hw")
+    assert (cb["host"], cb["path"], cb["branch"], cb["subdir"]) == ("Codeberg", "me/board", "dev", "hw")
+    assert repo.parse("https://example.com/me/board") is None
+    assert repo.parse("https://github.com/me") is None
+
+
+def test_gitlab_listing_paginates(monkeypatch):
+    import json as _json
+
+    from app import repo
+
+    sha = "b" * 40
+    api = "https://gitlab.com/api/v4/projects/group%2Fsub%2Fboard"
+
+    def fake_request(url, provider, accept="", limit=0):
+        if url == api:
+            return _json.dumps({"default_branch": "main"}).encode(), {}
+        if url == f"{api}/repository/commits/main":
+            return _json.dumps({"id": sha}).encode(), {}
+        if url.startswith(f"{api}/repository/tree?") and f"ref={sha}" in url:
+            page = url.rsplit("page=", 1)[1]
+            entries = {"1": [{"type": "blob", "path": "pcb/a.kicad_sch"}, {"type": "tree", "path": "pcb"}],
+                       "2": [{"type": "blob", "path": "pcb/a.kicad_pcb"}, {"type": "blob", "path": "README.md"}]}[page]
+            return _json.dumps(entries).encode(), {"x-next-page": "2" if page == "1" else ""}
+        if url == f"{api}/repository/files/pcb%2Fa.kicad_pcb/raw?ref={sha}":
+            return b"(kicad_pcb)", {}
+        raise AssertionError(url)
+
+    monkeypatch.setattr(repo, "_request", fake_request)
+    monkeypatch.setattr(repo, "_listings", {})
+    r = repo.list_files("https://gitlab.com/group/sub/board", {".kicad_sch", ".kicad_pcb"})
+    assert r["sha"] == sha and not r["truncated"]
+    assert [f["path"] for f in r["files"]] == ["pcb/a.kicad_pcb", "pcb/a.kicad_sch"]
+    assert repo.fetch_file("https://gitlab.com/group/sub/board", sha, "pcb/a.kicad_pcb") == b"(kicad_pcb)"
+
+
+def test_codeberg_listing(monkeypatch):
+    import json as _json
+
+    from app import repo
+
+    sha = "c" * 40
+    api = "https://codeberg.org/api/v1/repos/me/board"
+
+    def fake_request(url, provider, accept="", limit=0):
+        if url == f"{api}/branches/dev":
+            return _json.dumps({"commit": {"id": sha}}).encode(), {}
+        if url.startswith(f"{api}/git/trees/{sha}?"):
+            page = url.rsplit("page=", 1)[1]
+            entries = {"1": [{"type": "blob", "path": "hw/x.svg", "size": 5}],
+                       "2": [{"type": "blob", "path": "hw/y.svg", "size": 6}]}[page]
+            return _json.dumps({"tree": entries, "total_count": 2, "truncated": False}).encode(), {}
+        if url == f"{api}/raw/hw/x.svg?ref={sha}":
+            return b"<svg/>", {}
+        raise AssertionError(url)
+
+    monkeypatch.setattr(repo, "_request", fake_request)
+    monkeypatch.setattr(repo, "_listings", {})
+    url = "https://codeberg.org/me/board/src/branch/dev/hw"
+    r = repo.list_files(url, {".svg"})
+    assert r["branch"] == "dev" and [f["size"] for f in r["files"]] == [5, 6]
+    assert repo.fetch_file(url, sha, "hw/x.svg") == b"<svg/>"
