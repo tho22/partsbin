@@ -21,6 +21,8 @@ services:
       PARTSBIN_GITHUB_TOKEN: ${PARTSBIN_GITHUB_TOKEN}
       PARTSBIN_GITLAB_TOKEN: ${PARTSBIN_GITLAB_TOKEN}
       PARTSBIN_CODEBERG_TOKEN: ${PARTSBIN_CODEBERG_TOKEN}
+      PARTSBIN_GIT_HOSTS: ${PARTSBIN_GIT_HOSTS}
+      PARTSBIN_GIT_TOKENS: ${PARTSBIN_GIT_TOKENS}
     labels:
       # Locally built image, nothing to check upstream.
       diun.enable: "false"

@@ -288,7 +288,8 @@ def test_repo_url_parsing():
 
     assert repo.parse("https://github.com/me/board.git")["repo"] == "board"
     assert repo.parse("https://github.com/me/board/tree/dev/hw/") == {
-        "host": "GitHub", "owner": "me", "repo": "board", "path": "me/board", "branch": "dev", "subdir": "hw"}
+        "host": "GitHub", "kind": "github", "owner": "me", "repo": "board", "path": "me/board",
+        "branch": "dev", "subdir": "hw"}
     gl = repo.parse("https://gitlab.com/group/sub/board/-/tree/main/pcb")
     assert (gl["host"], gl["path"], gl["repo"], gl["branch"], gl["subdir"]) == (
         "GitLab", "group/sub/board", "board", "main", "pcb")
@@ -355,3 +356,49 @@ def test_codeberg_listing(monkeypatch):
     r = repo.list_files(url, {".svg"})
     assert r["branch"] == "dev" and [f["size"] for f in r["files"]] == [5, 6]
     assert repo.fetch_file(url, sha, "hw/x.svg") == b"<svg/>"
+
+
+def test_self_hosted_instances(monkeypatch):
+    import json as _json
+
+    from app import repo
+
+    monkeypatch.setenv("PARTSBIN_GIT_HOSTS", "gitea=http://gitea.lan:3000, gitlab=git.example.org/gitlab\nforgejo=forge.example.org")
+    monkeypatch.setenv("PARTSBIN_GIT_TOKENS", "gitea.lan:3000=secret-gitea")
+    gt = repo.parse("http://gitea.lan:3000/me/board/src/branch/main/hw")
+    assert (gt["kind"], gt["host"], gt["path"], gt["subdir"]) == ("gitea", "gitea.lan:3000", "me/board", "hw")
+    # A link may use the other scheme; GitLab below a path prefix keeps its group path.
+    gl = repo.parse("http://git.example.org/gitlab/team/hw/board/-/tree/dev")
+    assert (gl["kind"], gl["path"], gl["branch"]) == ("gitlab", "team/hw/board", "dev")
+    assert repo.parse("https://forge.example.org/me/board")["kind"] == "forgejo"
+    assert repo.parse("https://unknown.example.org/me/board") is None
+
+    sha = "d" * 40
+    seen_headers = []
+
+    def fake_request(url, provider, accept="", limit=0):
+        seen_headers.append(provider.auth_headers())
+        api = "http://gitea.lan:3000/api/v1/repos/me/board"
+        if url == api:
+            return _json.dumps({"default_branch": "main"}).encode(), {}
+        if url == f"{api}/branches/main":
+            return _json.dumps({"commit": {"id": sha}}).encode(), {}
+        if url.startswith(f"{api}/git/trees/{sha}?"):
+            return _json.dumps({"tree": [{"type": "blob", "path": "a.kicad_sch", "size": 3}], "total_count": 1}).encode(), {}
+        raise AssertionError(url)
+
+    monkeypatch.setattr(repo, "_request", fake_request)
+    monkeypatch.setattr(repo, "_listings", {})
+    r = repo.list_files("http://gitea.lan:3000/me/board", {".kicad_sch"})
+    assert r["sha"] == sha and r["files"][0]["path"] == "a.kicad_sch"
+    assert seen_headers[0] == {"Authorization": "token secret-gitea"}
+
+
+def test_bad_git_host_config_keeps_builtin_hosts(monkeypatch):
+    from app import repo
+
+    monkeypatch.setenv("PARTSBIN_GIT_HOSTS", "svn=https://svn.example.org")
+    assert repo.parse("https://github.com/me/board")["kind"] == "github"
+    assert repo.parse("https://svn.example.org/me/board") is None
+    monkeypatch.setenv("PARTSBIN_GIT_HOSTS", "gitea=https://github.com")  # built-in hosts cannot be redefined
+    assert repo.parse("https://github.com/me/board")["kind"] == "github"

@@ -20,6 +20,8 @@ services:
       PARTSBIN_GITHUB_TOKEN: ${PARTSBIN_GITHUB_TOKEN:-}
       PARTSBIN_GITLAB_TOKEN: ${PARTSBIN_GITLAB_TOKEN:-}
       PARTSBIN_CODEBERG_TOKEN: ${PARTSBIN_CODEBERG_TOKEN:-}
+      PARTSBIN_GIT_HOSTS: ${PARTSBIN_GIT_HOSTS:-}
+      PARTSBIN_GIT_TOKENS: ${PARTSBIN_GIT_TOKENS:-}
       OLLAMA_THINK: ${OLLAMA_THINK:-false}
     extra_hosts:
       # Lets the container reach an Ollama running directly on the Docker host.

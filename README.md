@@ -23,7 +23,8 @@ Raspberry Pis. Runs as a single Docker container and is used from the phone as a
   the browser by the vendored [KiCanvas](https://kicanvas.org) (MIT, `app/static/vendor/`). Upload all
   sheets of a hierarchical schematic plus the `.kicad_pro` so sub-sheets resolve. PDFs, STEP/STL, ZIPs and
   KiCad libraries can be attached for download.
-  A linked repository on GitHub, GitLab or Codeberg needs no uploads: its SVG, image, PDF and KiCad files
+  A linked repository on GitHub, GitLab, Codeberg or a configured self-hosted GitLab, Gitea or Forgejo
+  instance needs no uploads: its SVG, image, PDF and KiCad files
   are listed on the project page and open in the same viewers, fetched through Partsbin and pinned to the
   latest commit. Listings are cached for 5 minutes.
 
@@ -33,8 +34,21 @@ Raspberry Pis. Runs as a single Docker container and is used from the phone as a
   | GitLab | `https://gitlab.com/group[/subgroup…]/repo[/-/tree/<branch>[/<subdir>]]` | `PARTSBIN_GITLAB_TOKEN` (`read_api`) |
   | Codeberg | `https://codeberg.org/owner/repo[/src/branch/<branch>[/<subdir>]]` | `PARTSBIN_CODEBERG_TOKEN` (repository read) |
 
+  Self-hosted instances must be listed explicitly (Partsbin never contacts other hosts, whatever a link
+  says). Links use the same formats as the public hosts (GitLab `/-/tree/`, Gitea/Forgejo `/src/branch/`)
+  and may use either `http` or `https`; the API is called with the scheme configured here:
+
+  ```
+  PARTSBIN_GIT_HOSTS="gitea=http://10.0.0.5:3000 gitlab=https://example.com/gitlab forgejo=git.example.org"
+  PARTSBIN_GIT_TOKENS="10.0.0.5:3000=<token> git.example.org=<token>"   # optional, keyed by host[:port]
+  ```
+
+  Entries are separated by spaces, commas or newlines; a URL without scheme means `https`. Gitea/Forgejo
+  tokens need repository read access, GitLab tokens `read_api`. An invalid setting is logged and only the
+  built-in hosts are used.
+
   Branch names containing `/` are not supported in links. GitLab reports no file sizes, and very large
-  repositories are listed incompletely. Self-hosted GitLab/Forgejo instances are not supported.
+  repositories are listed incompletely.
 - **Bluetooth label printer**: prints location and part labels directly on a SUPVAN / Katasymbol E11
   via Web Bluetooth (Chrome on Android or desktop), see below.
 

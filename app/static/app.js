@@ -954,8 +954,8 @@ async function projectView(id) {
       ${pr.links.map((l) => html`<li><a href="${l.url}" target="_blank" rel="noopener">${linkIcon(l.url)}
         <span class="grow"><span class="title">${l.label || hostOf(l.url)}</span><span class="sub">${l.url}</span></span></a></li>`)}
     </ul></div>` : ""}
-    ${pr.links.some((l) => isRepoLink(l.url)) ? html`<h2>Repository files</h2>
-      <div class="card" id="repo-files"><p class="empty">Loading repository…</p></div>` : ""}
+    ${pr.links.length ? html`<div id="repo-section"><h2>Repository files</h2>
+      <div class="card" id="repo-files"><p class="empty">Loading repository…</p></div></div>` : ""}
     <h2>Files</h2>
     <div class="card">${pr.files.length ? html`<ul class="list">
       ${pr.files.map((f) => html`<li><div class="row"><a class="grow row-link" href="${fileHref(pr.id, f)}" ${VIEWABLE.has(fileExt(f.filename)) ? "" : raw('target="_blank" rel="noopener"')}>
@@ -1105,8 +1105,8 @@ async function projectFileView(projectId, fileId) {
 
 // ------------------------------------------------------------ repository files
 
-// Repository links the server can list (it does the exact URL parsing): two or more path segments.
-const isRepoLink = (url) => /^https?:\/\/(www\.)?(github\.com|gitlab\.com|codeberg\.org)\/[^/]+\/[^/]+/.test(url.trim());
+// Which links are repositories is decided by the server: it also knows the self-hosted instances.
+const REPO_ICONS = { github: "🐙", gitlab: "🦊", codeberg: "🏔️", gitea: "🍵", forgejo: "🌿" };
 const encodePath = (path) => path.split("/").map(encodeURIComponent).join("/");
 const repoFileUrl = (projectId, r, path) => `/api/projects/${projectId}/repos/${r.link_id}/${r.sha}/${encodePath(path)}`;
 const repoFileHref = (projectId, r, path) => (VIEWABLE.has(fileExt(path))
@@ -1119,8 +1119,10 @@ async function loadRepoFiles(projectId) {
   try { repos = await api(`/projects/${projectId}/repos`); }
   catch (e) { box.innerHTML = html`<p class="empty">⚠️ ${e.message}</p>`.s; return; }
   if (!box.isConnected) return; // navigated away meanwhile
+  if (!repos.length) { $("#repo-section").remove(); return; }
   box.innerHTML = repos.map((r) => html`
-    <div class="repo-head">${linkIcon(r.url)} <a href="${r.url}" target="_blank" rel="noopener">${r.path || r.url}</a>
+    <div class="repo-head">${REPO_ICONS[r.kind] || linkIcon(r.url)} <a href="${r.url}" target="_blank" rel="noopener">${r.path || r.url}</a>
+      ${r.host && !["GitHub", "GitLab", "Codeberg"].includes(r.host) ? html`<span class="muted">${r.host}</span>` : ""}
       ${r.branch ? html`<span class="badge">${r.branch} @ ${r.sha.slice(0, 7)}</span>` : ""}</div>
     ${r.error ? html`<p class="empty">⚠️ ${r.error}</p>` : r.files.length ? html`<ul class="list">
       ${r.files.map((f) => html`<li><a href="${repoFileHref(projectId, r, f.path)}" ${VIEWABLE.has(fileExt(f.path)) ? "" : raw('target="_blank" rel="noopener"')}>

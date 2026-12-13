@@ -681,7 +681,7 @@ def _project_link(project_id: int, link_id: int) -> dict:
 
 @app.get("/api/projects/{project_id}/repos")
 async def list_repo_files(project_id: int):
-    """Viewable files of every GitHub, GitLab or Codeberg repository linked to the project."""
+    """Viewable files of every repository on a supported Git host linked to the project."""
     with connect() as c:
         _load_project(c, project_id)  # 404 for unknown projects
         links = rows(c.execute("SELECT id, label, url FROM project_links WHERE project_id=? ORDER BY id", (project_id,)))
