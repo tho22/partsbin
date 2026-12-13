@@ -177,3 +177,51 @@ def test_legacy_image_migration(client):
 def test_static_files_revalidate(client):
     assert client.get("/static/app.js").headers["cache-control"] == "no-cache"
     assert client.get("/api/meta").json()["version"]
+
+
+def test_project_links(client):
+    pr = client.post("/api/projects", json={
+        "name": "Audio sync", "links": [{"label": "Git", "url": "https://git.example.com/audio-sync"}]}).json()
+    assert pr["links"][0]["label"] == "Git"
+    # Updating without links keeps them, an explicit list replaces them.
+    pr = client.put(f"/api/projects/{pr['id']}", json={"name": "Audio sync", "status": "active"}).json()
+    assert len(pr["links"]) == 1
+    pr = client.put(f"/api/projects/{pr['id']}", json={"name": "Audio sync", "links": []}).json()
+    assert pr["links"] == []
+    assert client.put("/api/projects/99999", json={"name": "x"}).status_code == 404
+
+
+def test_project_files(client):
+    from app.db import FILE_DIR
+
+    pr = client.post("/api/projects", json={"name": "Board"}).json()
+    svg = b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'
+    pr = client.post(f"/api/projects/{pr['id']}/files",
+                     files={"file": ("../../wiring diagram.svg", svg, "image/svg+xml")}).json()
+    f = pr["files"][0]
+    assert f["filename"] == "wiring diagram.svg" and f["size"] == len(svg)
+
+    res = client.get(f"/api/projects/{pr['id']}/files/{f['id']}/{f['filename']}")
+    assert res.content == svg
+    assert res.headers["content-type"].startswith("image/svg+xml")
+    assert "sandbox" in res.headers["content-security-policy"]
+
+    sch = b"(kicad_sch (version 20231120))"
+    pr = client.post(f"/api/projects/{pr['id']}/files", files={"file": ("main.kicad_sch", sch)}).json()
+    kf = next(x for x in pr["files"] if x["filename"] == "main.kicad_sch")
+    res = client.get(f"/api/projects/{pr['id']}/files/{kf['id']}/main.kicad_sch?download=true")
+    assert res.content == sch and res.headers["content-type"].startswith("text/plain")
+    assert "attachment" in res.headers["content-disposition"]
+
+    assert client.post(f"/api/projects/{pr['id']}/files", files={"file": ("x.exe", b"MZ")}).status_code == 415
+    assert client.post("/api/projects/99999/files", files={"file": ("a.svg", svg)}).status_code == 404
+    # A file id of another project is not served.
+    other = client.post("/api/projects", json={"name": "Other"}).json()
+    assert client.get(f"/api/projects/{other['id']}/files/{f['id']}/x.svg").status_code == 404
+
+    stored = {p.name for p in FILE_DIR.iterdir()}
+    pr = client.delete(f"/api/projects/{pr['id']}/files/{f['id']}").json()
+    assert [x["filename"] for x in pr["files"]] == ["main.kicad_sch"]
+    assert len({p.name for p in FILE_DIR.iterdir()}) == len(stored) - 1
+    client.delete(f"/api/projects/{pr['id']}")
+    assert len({p.name for p in FILE_DIR.iterdir()}) == len(stored) - 2

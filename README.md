@@ -18,6 +18,11 @@ Raspberry Pis. Runs as a single Docker container and is used from the phone as a
   shown in lists.
 - **Datasheets & links** per part.
 - **Projects**: reserve parts for a project, see shortages, take reserved parts out of stock.
+  Each project has links (e.g. its Git repository) and file attachments: SVG drawings and images open in
+  a zoomable viewer, KiCad 6+ schematics/boards (`.kicad_sch`, `.kicad_pcb`, `.kicad_pro`) are rendered in
+  the browser by the vendored [KiCanvas](https://kicanvas.org) (MIT, `app/static/vendor/`). Upload all
+  sheets of a hierarchical schematic plus the `.kicad_pro` so sub-sheets resolve. PDFs, STEP/STL, ZIPs and
+  KiCad libraries can be attached for download.
 - **Bluetooth label printer**: prints location and part labels directly on a SUPVAN / Katasymbol E11
   via Web Bluetooth (Chrome on Android or desktop), see below.
 
@@ -25,7 +30,7 @@ Raspberry Pis. Runs as a single Docker container and is used from the phone as a
 
 | Part | Tech |
 |------|------|
-| Backend | Python 3.12, FastAPI, SQLite (`/data/partsbin.db`), images in `/data/images` |
+| Backend | Python 3.12, FastAPI, SQLite (`/data/partsbin.db`), images in `/data/images`, project files in `/data/files` |
 | Frontend | Vanilla JS PWA without build step (`app/static`) |
 | Recognition | Claude via Anthropic API (`claude-opus-5-5`) **or** a local vision model via Ollama; both with schema-constrained JSON output |
 | QR codes | `segno`, payloads `PB:L:<id>` (location) and `PB:P:<id>` (part) |

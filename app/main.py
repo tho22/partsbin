@@ -4,6 +4,7 @@ import asyncio
 import io
 import logging
 import os
+import re
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -18,13 +19,38 @@ from starlette.concurrency import run_in_threadpool
 
 from . import recognize as rec
 from . import supvan
-from .db import CATEGORIES, IMAGE_DIR, connect, init_db, row, rows
+from .db import CATEGORIES, FILE_DIR, IMAGE_DIR, connect, init_db, row, rows
 
 logging.basicConfig(level=os.environ.get("PARTSBIN_LOG_LEVEL", "INFO"))
 
 STATIC_DIR = Path(__file__).parent / "static"
 MAX_UPLOAD = 15 * 1024 * 1024
 ALLOWED_IMAGE_TYPES = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}
+
+# Project attachments, by extension. KiCad files are text and rendered in the browser by KiCanvas.
+MAX_FILE_UPLOAD = 50 * 1024 * 1024
+PROJECT_FILE_TYPES = {
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".pdf": "application/pdf",
+    ".kicad_sch": "text/plain; charset=utf-8",
+    ".kicad_pcb": "text/plain; charset=utf-8",
+    ".kicad_pro": "application/json",
+    ".kicad_sym": "text/plain; charset=utf-8",
+    ".kicad_mod": "text/plain; charset=utf-8",
+    ".txt": "text/plain; charset=utf-8",
+    ".md": "text/plain; charset=utf-8",
+    ".csv": "text/csv; charset=utf-8",
+    ".zip": "application/zip",
+    ".step": "application/octet-stream",
+    ".stp": "application/octet-stream",
+    ".stl": "application/octet-stream",
+}
+# Uploaded SVGs may carry scripts: opened directly they must not run in the app's origin.
+SVG_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox"
 
 # QR payloads printed on labels. Short and stable so labels never need reprinting.
 QR_PREFIX_LOCATION = "PB:L:"
@@ -84,6 +110,7 @@ class ProjectIn(BaseModel):
     name: str = Field(min_length=1)
     description: str = ""
     status: str = "planned"
+    links: list[LinkIn] | None = None  # None keeps the existing links
 
 
 class ProjectPartIn(BaseModel):
@@ -529,7 +556,14 @@ def create_project(data: ProjectIn):
     with connect() as c:
         cur = c.execute("INSERT INTO projects(name, description, status) VALUES (?,?,?)",
                         (data.name, data.description, data.status))
+        _save_project_links(c, cur.lastrowid, data.links or [])
         return _load_project(c, cur.lastrowid)
+
+
+def _save_project_links(c, project_id: int, links: list[LinkIn]) -> None:
+    c.execute("DELETE FROM project_links WHERE project_id=?", (project_id,))
+    c.executemany("INSERT INTO project_links(project_id, label, url) VALUES (?,?,?)",
+                  [(project_id, link.label, link.url) for link in links])
 
 
 def _load_project(c, project_id: int) -> dict:
@@ -541,6 +575,11 @@ def _load_project(c, project_id: int) -> dict:
         "p.quantity AS in_stock, p.image, l.name AS location_name "
         "FROM project_parts pp JOIN parts p ON p.id = pp.part_id LEFT JOIN locations l ON l.id = p.location_id "
         "WHERE pp.project_id=? ORDER BY p.name", (project_id,)))
+    pr["links"] = rows(c.execute(
+        "SELECT id, label, url FROM project_links WHERE project_id=? ORDER BY id", (project_id,)))
+    pr["files"] = rows(c.execute(
+        "SELECT id, filename, size, created_at FROM project_files WHERE project_id=? ORDER BY filename, id",
+        (project_id,)))
     return pr
 
 
@@ -553,15 +592,85 @@ def get_project(project_id: int):
 @app.put("/api/projects/{project_id}")
 def update_project(project_id: int, data: ProjectIn):
     with connect() as c:
-        c.execute("UPDATE projects SET name=?, description=?, status=? WHERE id=?",
-                  (data.name, data.description, data.status, project_id))
+        cur = c.execute("UPDATE projects SET name=?, description=?, status=? WHERE id=?",
+                        (data.name, data.description, data.status, project_id))
+        if cur.rowcount == 0:
+            raise HTTPException(404, "Project not found")
+        if data.links is not None:
+            _save_project_links(c, project_id, data.links)
         return _load_project(c, project_id)
 
 
 @app.delete("/api/projects/{project_id}", status_code=204)
 def delete_project(project_id: int):
     with connect() as c:
+        names = [r["name"] for r in rows(c.execute("SELECT name FROM project_files WHERE project_id=?", (project_id,)))]
         c.execute("DELETE FROM projects WHERE id=?", (project_id,))
+    for name in names:
+        _delete_file(name)
+
+
+def _safe_filename(filename: str) -> str:
+    """Original name reduced to a harmless base name (it ends up in URLs and Content-Disposition)."""
+    name = re.sub(r"[^\w.\- ]", "_", Path(filename or "").name).strip(" .")
+    return name[:120] or "file"
+
+
+@app.post("/api/projects/{project_id}/files", status_code=201)
+async def upload_project_file(project_id: int, file: UploadFile = File(...)):
+    filename = _safe_filename(file.filename)
+    ext = Path(filename).suffix.lower()
+    if ext not in PROJECT_FILE_TYPES:
+        raise HTTPException(415, f"Unsupported file type {ext or '(none)'}; allowed: "
+                                 + " ".join(sorted(PROJECT_FILE_TYPES)))
+    data = await file.read(MAX_FILE_UPLOAD + 1)
+    if len(data) > MAX_FILE_UPLOAD:
+        raise HTTPException(413, "File too large")
+    with connect() as c:
+        if not row(c.execute("SELECT id FROM projects WHERE id=?", (project_id,))):
+            raise HTTPException(404, "Project not found")
+        name = uuid.uuid4().hex + ext
+        (FILE_DIR / name).write_bytes(data)
+        c.execute("INSERT INTO project_files(project_id, name, filename, size) VALUES (?,?,?,?)",
+                  (project_id, name, filename, len(data)))
+        return _load_project(c, project_id)
+
+
+# The original file name is part of the URL: KiCanvas detects the file type by extension and
+# resolves hierarchical sheets by name.
+@app.get("/api/projects/{project_id}/files/{file_id}/{filename}")
+def get_project_file(project_id: int, file_id: int, filename: str, download: bool = False):
+    with connect() as c:
+        f = row(c.execute("SELECT * FROM project_files WHERE id=? AND project_id=?", (file_id, project_id)))
+    if not f:
+        raise HTTPException(404)
+    path = (FILE_DIR / f["name"]).resolve()
+    if path.parent != FILE_DIR or not path.is_file():
+        raise HTTPException(404)
+    ext = Path(f["filename"]).suffix.lower()
+    headers = {"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"}
+    if ext == ".svg":
+        headers["Content-Security-Policy"] = SVG_CSP
+    return FileResponse(path, media_type=PROJECT_FILE_TYPES.get(ext, "application/octet-stream"), headers=headers,
+                        filename=f["filename"], content_disposition_type="attachment" if download else "inline")
+
+
+@app.delete("/api/projects/{project_id}/files/{file_id}")
+def delete_project_file(project_id: int, file_id: int):
+    with connect() as c:
+        f = row(c.execute("SELECT name FROM project_files WHERE id=? AND project_id=?", (file_id, project_id)))
+        if not f:
+            raise HTTPException(404, "File not found")
+        c.execute("DELETE FROM project_files WHERE id=?", (file_id,))
+        pr = _load_project(c, project_id)
+    _delete_file(f["name"])
+    return pr
+
+
+def _delete_file(name: str) -> None:
+    path = (FILE_DIR / name).resolve()
+    if path.parent == FILE_DIR:
+        path.unlink(missing_ok=True)
 
 
 @app.post("/api/projects/{project_id}/parts")

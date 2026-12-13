@@ -111,6 +111,13 @@ function bindGallery() {
   }));
 }
 
+// Links as editable text, one per line: "Label https://…" or just the URL.
+const linksToText = (links) => links.map((l) => (l.label ? `${l.label} ${l.url}` : l.url)).join("\n");
+const parseLinks = (text) => text.split("\n").map((l) => l.trim()).filter(Boolean).map((line) => {
+  const m = line.match(/^(.*?)\s*(https?:\/\/\S+)$/);
+  return m ? { label: m[1], url: m[2] } : { label: "", url: line };
+});
+
 async function uploadImage(blob) {
   const fd = new FormData();
   fd.append("file", blob, "photo.jpg");
@@ -132,6 +139,7 @@ const routes = [
   [/^\/printer$/, printerView],
   [/^\/projects$/, projectsView],
   [/^\/project\/(\d+)$/, (id) => projectView(+id)],
+  [/^\/project\/(\d+)\/file\/(\d+)$/, (id, fileId) => projectFileView(+id, +fileId)],
 ];
 
 async function router() {
@@ -313,7 +321,7 @@ async function partFormView(id, params) {
     if (locParam) p.location_id = +locParam;
   }
   const images = [...p.images];
-  const linksText = p.links.map((l) => (l.label ? `${l.label} ${l.url}` : l.url)).join("\n");
+  const linksText = linksToText(p.links);
 
   render(html`
     <h1>${id ? "Edit part" : "New part"}</h1>
@@ -371,10 +379,7 @@ async function partFormView(id, params) {
   $("#pf").onsubmit = async (e) => {
     e.preventDefault();
     const f = Object.fromEntries(new FormData(e.target));
-    const links = f.links.split("\n").map((l) => l.trim()).filter(Boolean).map((line) => {
-      const m = line.match(/^(.*?)\s*(https?:\/\/\S+)$/);
-      return m ? { label: m[1], url: m[2] } : { label: "", url: line };
-    });
+    const links = parseLinks(f.links);
     const body = {
       ...f, links, images,
       quantity: parseInt(f.quantity, 10) || 0,
@@ -940,8 +945,22 @@ async function projectView(id) {
       <label>Name<input name="name" value="${pr.name}" required></label>
       <label>Status<select name="status">${STATUSES.map((s) => html`<option ${s === pr.status ? raw("selected") : ""}>${s}</option>`)}</select></label>
       <label>Description<textarea name="description">${pr.description}</textarea></label>
+      <label>Links (one per line: “Label https://…”)<textarea name="links" placeholder="Git https://github.com/…">${linksToText(pr.links)}</textarea></label>
       <div class="actions end"><button id="del" type="button" class="danger">🗑️ Delete</button><button class="primary">Save</button></div>
     </form>
+    ${pr.links.length ? html`<h2>Links</h2><div class="card"><ul class="list">
+      ${pr.links.map((l) => html`<li><a href="${l.url}" target="_blank" rel="noopener">${linkIcon(l.url)}
+        <span class="grow"><span class="title">${l.label || hostOf(l.url)}</span><span class="sub">${l.url}</span></span></a></li>`)}
+    </ul></div>` : ""}
+    <h2>Files</h2>
+    <div class="card">${pr.files.length ? html`<ul class="list">
+      ${pr.files.map((f) => html`<li><div class="row"><a class="grow row-link" href="${fileHref(pr.id, f)}" ${VIEWABLE.has(fileExt(f.filename)) ? "" : raw('target="_blank" rel="noopener"')}>
+          ${fileIcon(f.filename)} <span class="grow"><span class="title">${f.filename}</span>
+          <span class="sub">${formatSize(f.size)} · ${f.created_at.slice(0, 10)}</span></span></a>
+        <a class="btn" href="${projectFileUrl(pr.id, f)}?download=true" title="Download">⬇︎</a>
+        <button data-rmfile="${f.id}" title="Delete file">✕</button></div></li>`)}
+    </ul>` : html`<p class="empty">No files. SVG drawings and KiCad schematics/boards can be viewed here.</p>`}
+      <div class="actions"><button id="upload">📎 Add files</button></div></div>
     <h2>Parts ${missing.length ? html`<span class="badge warn">${missing.length} short</span>` : ""}</h2>
     <div class="card">${pr.parts.length ? html`<ul class="list">
       ${pr.parts.map((p) => html`<li><div class="row">${thumb(p)}
@@ -959,9 +978,33 @@ async function projectView(id) {
 
   $("#pf").onsubmit = async (e) => {
     e.preventDefault();
-    await api(`/projects/${id}`, { method: "PUT", json: Object.fromEntries(new FormData(e.target)) });
+    const f = Object.fromEntries(new FormData(e.target));
+    await api(`/projects/${id}`, { method: "PUT", json: { ...f, links: parseLinks(f.links) } });
     toast("Saved");
+    projectView(id);
   };
+  $("#upload").onclick = () => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.multiple = true;
+    input.onchange = async () => {
+      const files = [...input.files];
+      for (const [i, file] of files.entries()) {
+        toast(`Uploading ${file.name}${files.length > 1 ? ` (${i + 1}/${files.length})` : ""}…`);
+        const fd = new FormData();
+        fd.append("file", file, file.name);
+        try { await api(`/projects/${id}/files`, { method: "POST", body: fd }); }
+        catch (e) { toast(`${file.name}: ${e.message}`); await new Promise((r) => setTimeout(r, 2500)); }
+      }
+      projectView(id);
+    };
+    input.click();
+  };
+  $$("[data-rmfile]").forEach((b) => (b.onclick = async () => {
+    if (!confirm("Delete this file?")) return;
+    await api(`/projects/${id}/files/${b.dataset.rmfile}`, { method: "DELETE" });
+    projectView(id);
+  }));
   $("#del").onclick = async () => {
     if (!confirm("Delete project? Stock is not changed.")) return;
     await api(`/projects/${id}`, { method: "DELETE" });
@@ -993,6 +1036,98 @@ async function projectView(id) {
       }));
     }, 250);
   };
+}
+
+// ------------------------------------------------------------ project files
+
+const fileExt = (name) => (name.match(/\.[^.]+$/)?.[0] || "").toLowerCase();
+const IMAGE_EXTS = new Set([".svg", ".png", ".jpg", ".jpeg", ".webp"]);
+const KICAD_VIEW_EXTS = new Set([".kicad_sch", ".kicad_pcb", ".kicad_pro"]);
+const VIEWABLE = new Set([...IMAGE_EXTS, ...KICAD_VIEW_EXTS]);
+const projectFileUrl = (projectId, f) => `/api/projects/${projectId}/files/${f.id}/${encodeURIComponent(f.filename)}`;
+const fileHref = (projectId, f) => (VIEWABLE.has(fileExt(f.filename)) ? `#/project/${projectId}/file/${f.id}` : projectFileUrl(projectId, f));
+
+function fileIcon(name) {
+  const ext = fileExt(name);
+  if (ext === ".kicad_sch") return "📐";
+  if (ext === ".kicad_pcb") return "🟩";
+  if (ext.startsWith(".kicad_")) return "🧰";
+  if (IMAGE_EXTS.has(ext)) return "🖼️";
+  if (ext === ".pdf") return "📄";
+  if ([".step", ".stp", ".stl"].includes(ext)) return "🧊";
+  return "📎";
+}
+
+function formatSize(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+const hostOf = (url) => { try { return new URL(url).host; } catch { return url; } };
+function linkIcon(url) {
+  const host = hostOf(url);
+  if (/(^|\.)github\.com$/.test(host)) return "🐙";
+  if (/gitlab|codeberg|gitea|forgejo|bitbucket|sourcehut|^git\./.test(host) || /\.git$/.test(url)) return "🌿";
+  return "🔗";
+}
+
+// KiCanvas (MIT, vendored in static/vendor) renders KiCad 6+ schematics and boards in the browser.
+let kicanvasLoading;
+function loadKicanvas() {
+  kicanvasLoading ||= new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.type = "module";
+    s.src = "/static/vendor/kicanvas.js";
+    s.onload = resolve;
+    s.onerror = () => { kicanvasLoading = null; reject(new Error("Could not load the KiCad viewer")); };
+    document.head.append(s);
+  });
+  return kicanvasLoading;
+}
+
+async function projectFileView(projectId, fileId) {
+  const pr = await api(`/projects/${projectId}`);
+  const f = pr.files.find((x) => x.id === fileId);
+  if (!f) throw new Error("File not found");
+  const ext = fileExt(f.filename);
+  const url = projectFileUrl(projectId, f);
+  const head = html`
+    <h1>${fileIcon(f.filename)} ${f.filename}</h1>
+    <div class="actions"><a class="btn" href="#/project/${projectId}">← ${pr.name}</a>
+      <a class="btn" href="${url}" target="_blank" rel="noopener">Open raw</a>
+      <a class="btn" href="${url}?download=true">⬇︎ Download</a></div>`;
+
+  if (IMAGE_EXTS.has(ext)) {
+    // <img> never runs scripts embedded in an uploaded SVG.
+    render(html`${head}
+      <div class="actions"><button data-zoom="0.5">−</button><button data-zoom="0">Fit</button><button data-zoom="2">＋</button></div>
+      <div class="file-view"><img id="fv-img" src="${url}" alt="${f.filename}"></div>`);
+    const img = $("#fv-img");
+    let scale = 1;
+    $$("[data-zoom]").forEach((b) => (b.onclick = () => {
+      const z = +b.dataset.zoom;
+      scale = z ? Math.min(16, Math.max(1, scale * z)) : 1;
+      img.style.width = `${scale * 100}%`;
+      img.style.maxWidth = scale > 1 ? "none" : "";
+    }));
+    return;
+  }
+
+  if (KICAD_VIEW_EXTS.has(ext)) {
+    // Hand KiCanvas all schematics/boards (plus the .kicad_pro) of the project so hierarchical
+    // sheets resolve; the chosen file goes first so it is the one shown.
+    const kicad = pr.files.filter((x) => KICAD_VIEW_EXTS.has(fileExt(x.filename)) && x.id !== f.id);
+    const sources = ext === ".kicad_pro" ? [f, ...kicad] : [f, ...kicad.filter((x) => fileExt(x.filename) !== ".kicad_pcb" || ext === ".kicad_pcb")];
+    render(html`${head}<div class="file-view kicad"><p class="empty">Loading KiCad viewer…</p></div>`);
+    await loadKicanvas();
+    $(".file-view.kicad").innerHTML = html`<kicanvas-embed controls="full" theme="kicad">
+      ${sources.map((x) => html`<kicanvas-source src="${projectFileUrl(projectId, x)}"></kicanvas-source>`)}
+    </kicanvas-embed>`.s;
+    return;
+  }
+
+  location.href = url;
 }
 
 // ------------------------------------------------------------ boot

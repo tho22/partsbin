@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Nightly backup of the Partsbin inventory (SQLite database + photos) to the NAS.
+# Nightly backup of the Partsbin inventory (SQLite database, photos, project files) to the NAS.
 #
 # Takes a consistent copy of the database inside the running container (SQLite backup API),
 # streams it together with the photos as a tar.gz from docker LXC 107 to the PVE backup storage
@@ -61,8 +61,9 @@ assert ok == "ok", ok
 print(f"database ok, {parts} parts")
 '
 
-pct exec "$CT" -- docker exec "$CONTAINER" \
-  tar -C /data --transform 's|^\.backup\.db$|partsbin.db|' -czf - .backup.db images > "$TMP"
+# files/ (project attachments) exists only in versions that support them.
+pct exec "$CT" -- docker exec "$CONTAINER" sh -c \
+  'cd /data && tar --transform "s|^\.backup\.db\$|partsbin.db|" -czf - .backup.db images $([ -d files ] && echo files)' > "$TMP"
 pct exec "$CT" -- docker exec "$CONTAINER" rm -f /data/.backup.db
 
 gzip -t "$TMP"
