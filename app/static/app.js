@@ -258,7 +258,7 @@ async function partView(id) {
     </div>
     ${p.datasheet_url || p.links.length ? html`<h2>Datasheet & links</h2><div class="card"><ul class="list">
       ${p.datasheet_url ? html`<li><a href="${p.datasheet_url}" target="_blank" rel="noopener">📄 <span class="grow">Datasheet</span></a></li>` : ""}
-      ${p.links.map((l) => html`<li><a href="${l.url}" target="_blank" rel="noopener">🔗 <span class="grow">${l.label || l.url}</span></a></li>`)}
+      ${p.links.map((l) => html`<li><a href="${l.url}" target="_blank" rel="noopener">${linkIcon(l.url, l.kind)} <span class="grow">${l.label || l.url}</span></a></li>`)}
     </ul></div>` : ""}
     ${p.projects.length ? html`<h2>Projects</h2><div class="card"><ul class="list">
       ${p.projects.map((pr) => html`<li><a href="#/project/${pr.id}">🛠️ <span class="grow">${pr.name}</span>

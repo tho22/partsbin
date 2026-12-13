@@ -236,13 +236,21 @@ def delete_location(loc_id: int):
 # ---------------------------------------------------------------- parts
 
 
+def _with_repo_kinds(links: list[dict]) -> list[dict]:
+    """Add the repository host kind (also of configured self-hosted instances), judged from the URL alone."""
+    for link in links:
+        link["kind"] = (repo.parse(link["url"]) or {}).get("kind")
+    return links
+
+
 def _load_part(c, part_id: int) -> dict:
     part = row(c.execute(PART_SELECT + " WHERE p.id=?", (part_id,)))
     if not part:
         raise HTTPException(404, "Part not found")
     part["location_path"] = _location_path(c, part["location_id"])
     part["images"] = _image_names(c, part_id)
-    part["links"] = rows(c.execute("SELECT id, label, url FROM part_links WHERE part_id=? ORDER BY id", (part_id,)))
+    part["links"] = _with_repo_kinds(rows(c.execute(
+        "SELECT id, label, url FROM part_links WHERE part_id=? ORDER BY id", (part_id,))))
     part["projects"] = rows(c.execute(
         "SELECT pr.id, pr.name, pr.status, pp.quantity, pp.consumed FROM project_parts pp "
         "JOIN projects pr ON pr.id = pp.project_id WHERE pp.part_id=? ORDER BY pr.name", (part_id,)))
@@ -579,10 +587,8 @@ def _load_project(c, project_id: int) -> dict:
         "p.quantity AS in_stock, p.image, l.name AS location_name "
         "FROM project_parts pp JOIN parts p ON p.id = pp.part_id LEFT JOIN locations l ON l.id = p.location_id "
         "WHERE pp.project_id=? ORDER BY p.name", (project_id,)))
-    pr["links"] = rows(c.execute(
-        "SELECT id, label, url FROM project_links WHERE project_id=? ORDER BY id", (project_id,)))
-    for link in pr["links"]:  # repository host kind (also self-hosted ones), from the URL alone
-        link["kind"] = (repo.parse(link["url"]) or {}).get("kind")
+    pr["links"] = _with_repo_kinds(rows(c.execute(
+        "SELECT id, label, url FROM project_links WHERE project_id=? ORDER BY id", (project_id,))))
     pr["files"] = rows(c.execute(
         "SELECT id, filename, size, created_at FROM project_files WHERE project_id=? ORDER BY filename, id",
         (project_id,)))

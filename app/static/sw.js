@@ -1,6 +1,6 @@
 // Minimal service worker: cache the app shell so the PWA starts offline-capable.
 // API calls always go to the network; inventory data is never served stale.
-const CACHE = "partsbin-shell-v18";
+const CACHE = "partsbin-shell-v19";
 const SHELL = ["/", "/static/style.css", "/static/app.js", "/static/supvan.js", "/manifest.webmanifest", "/static/icons/icon.svg"];
 
 self.addEventListener("install", (e) => {

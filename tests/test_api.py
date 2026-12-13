@@ -410,3 +410,12 @@ def test_project_links_carry_repo_kind(client, monkeypatch):
         {"url": "http://gitea.lan:3000/me/board"}, {"url": "https://gitlab.com/g/sub/board"},
         {"url": "https://shop.example.com/cart"}]}).json()
     assert [link["kind"] for link in pr["links"]] == ["gitea", "gitlab", None]
+
+
+def test_part_links_carry_repo_kind(client, monkeypatch):
+    monkeypatch.setenv("PARTSBIN_GIT_HOSTS", "forgejo=https://forge.example.org")
+    part = client.post("/api/parts", json={"name": "Breakout", "links": [
+        {"label": "Design", "url": "https://forge.example.org/me/breakout"},
+        {"label": "Shop", "url": "https://shop.example.com/breakout"}]}).json()
+    assert [link["kind"] for link in part["links"]] == ["forgejo", None]
+    assert [link["kind"] for link in client.get(f"/api/parts/{part['id']}").json()["links"]] == ["forgejo", None]
