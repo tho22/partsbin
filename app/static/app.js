@@ -140,6 +140,8 @@ const routes = [
   [/^\/projects$/, projectsView],
   [/^\/project\/(\d+)$/, (id) => projectView(+id)],
   [/^\/project\/(\d+)\/file\/(\d+)$/, (id, fileId) => projectFileView(+id, +fileId)],
+  [/^\/project\/(\d+)\/repo\/(\d+)\/([0-9a-f]{40})\/(.+)$/, (id, linkId, sha, path) =>
+    repoFileView(+id, +linkId, sha, path.split("/").map(decodeURIComponent).join("/"))],
 ];
 
 async function router() {
@@ -952,6 +954,8 @@ async function projectView(id) {
       ${pr.links.map((l) => html`<li><a href="${l.url}" target="_blank" rel="noopener">${linkIcon(l.url)}
         <span class="grow"><span class="title">${l.label || hostOf(l.url)}</span><span class="sub">${l.url}</span></span></a></li>`)}
     </ul></div>` : ""}
+    ${pr.links.some((l) => isGithubRepo(l.url)) ? html`<h2>Repository files</h2>
+      <div class="card" id="repo-files"><p class="empty">Loading repository…</p></div>` : ""}
     <h2>Files</h2>
     <div class="card">${pr.files.length ? html`<ul class="list">
       ${pr.files.map((f) => html`<li><div class="row"><a class="grow row-link" href="${fileHref(pr.id, f)}" ${VIEWABLE.has(fileExt(f.filename)) ? "" : raw('target="_blank" rel="noopener"')}>
@@ -1000,6 +1004,7 @@ async function projectView(id) {
     };
     input.click();
   };
+  if ($("#repo-files")) loadRepoFiles(id);
   $$("[data-rmfile]").forEach((b) => (b.onclick = async () => {
     if (!confirm("Delete this file?")) return;
     await api(`/projects/${id}/files/${b.dataset.rmfile}`, { method: "DELETE" });
@@ -1090,19 +1095,70 @@ async function projectFileView(projectId, fileId) {
   const pr = await api(`/projects/${projectId}`);
   const f = pr.files.find((x) => x.id === fileId);
   if (!f) throw new Error("File not found");
-  const ext = fileExt(f.filename);
-  const url = projectFileUrl(projectId, f);
+  const asFile = (x) => ({ name: x.filename, url: projectFileUrl(projectId, x) });
+  // All KiCad files of the project, so hierarchical sheets resolve.
+  const others = pr.files.filter((x) => x.id !== f.id && KICAD_VIEW_EXTS.has(fileExt(x.filename))).map(asFile);
+  await showFile(asFile(f), others, html`<a class="btn" href="#/project/${projectId}">← ${pr.name}</a>`);
+}
+
+// ------------------------------------------------------------ repository files
+
+const GITHUB_REPO_RE = /^https?:\/\/(www\.)?github\.com\/[\w.-]+\/[\w.-]+(\.git)?(\/tree\/[^/]+(\/.*)?)?\/?$/;
+const isGithubRepo = (url) => GITHUB_REPO_RE.test(url.trim());
+const encodePath = (path) => path.split("/").map(encodeURIComponent).join("/");
+const repoFileUrl = (projectId, r, path) => `/api/projects/${projectId}/repos/${r.link_id}/${r.sha}/${encodePath(path)}`;
+const repoFileHref = (projectId, r, path) => (VIEWABLE.has(fileExt(path))
+  ? `#/project/${projectId}/repo/${r.link_id}/${r.sha}/${encodePath(path)}` : repoFileUrl(projectId, r, path));
+const dirOf = (path) => path.slice(0, path.lastIndexOf("/") + 1);
+
+async function loadRepoFiles(projectId) {
+  const box = $("#repo-files");
+  let repos;
+  try { repos = await api(`/projects/${projectId}/repos`); }
+  catch (e) { box.innerHTML = html`<p class="empty">⚠️ ${e.message}</p>`.s; return; }
+  if (!box.isConnected) return; // navigated away meanwhile
+  box.innerHTML = repos.map((r) => html`
+    <div class="repo-head">${linkIcon(r.url)} <a href="${r.url}" target="_blank" rel="noopener">${r.owner ? `${r.owner}/${r.repo}` : r.url}</a>
+      ${r.branch ? html`<span class="badge">${r.branch} @ ${r.sha.slice(0, 7)}</span>` : ""}</div>
+    ${r.error ? html`<p class="empty">⚠️ ${r.error}</p>` : r.files.length ? html`<ul class="list">
+      ${r.files.map((f) => html`<li><a href="${repoFileHref(projectId, r, f.path)}" ${VIEWABLE.has(fileExt(f.path)) ? "" : raw('target="_blank" rel="noopener"')}>
+        ${fileIcon(f.path)} <span class="grow"><span class="title">${f.path.slice(f.path.lastIndexOf("/") + 1)}</span>
+        <span class="sub">${dirOf(f.path) || "/"} · ${formatSize(f.size)}</span></span></a></li>`)}
+    </ul>${r.truncated ? html`<p class="muted">Repository too large, list is incomplete.</p>` : ""}`
+    : html`<p class="empty">No SVG, image, PDF or KiCad files in this repository.</p>`}`.s).join("");
+}
+
+async function repoFileView(projectId, linkId, sha, path) {
+  const [pr, repos] = await Promise.all([api(`/projects/${projectId}`), api(`/projects/${projectId}/repos`)]);
+  // The listing may have moved to a newer commit; the requested file stays addressed by its own SHA.
+  const r = { ...(repos.find((x) => x.link_id === linkId) || {}), link_id: linkId, sha };
+  const sameCommit = repos.find((x) => x.link_id === linkId && x.sha === sha);
+  const asFile = (p) => ({ name: p, url: repoFileUrl(projectId, r, p) });
+  // KiCad files next to the chosen one (a KiCad project lives in one directory).
+  const others = (sameCommit?.files || [])
+    .filter((f) => f.path !== path && dirOf(f.path) === dirOf(path) && KICAD_VIEW_EXTS.has(fileExt(f.path)))
+    .map((f) => asFile(f.path));
+  await showFile(asFile(path), others, html`<a class="btn" href="#/project/${projectId}">← ${pr.name}</a>`);
+}
+
+// ------------------------------------------------------------ file viewer
+
+// file: { name, url }; kicadOthers: further KiCad files ({ name, url }) for KiCanvas.
+async function showFile(file, kicadOthers, back) {
+  const ext = fileExt(file.name);
+  const url = file.url;
+  const title = file.name.slice(file.name.lastIndexOf("/") + 1);
   const head = html`
-    <h1>${fileIcon(f.filename)} ${f.filename}</h1>
-    <div class="actions"><a class="btn" href="#/project/${projectId}">← ${pr.name}</a>
+    <h1>${fileIcon(file.name)} ${title}</h1>
+    <div class="actions">${back}
       <a class="btn" href="${url}" target="_blank" rel="noopener">Open raw</a>
       <a class="btn" href="${url}?download=true">⬇︎ Download</a></div>`;
 
   if (IMAGE_EXTS.has(ext)) {
-    // <img> never runs scripts embedded in an uploaded SVG.
+    // <img> never runs scripts embedded in an SVG.
     render(html`${head}
       <div class="actions"><button data-zoom="0.5">−</button><button data-zoom="0">Fit</button><button data-zoom="2">＋</button></div>
-      <div class="file-view"><img id="fv-img" src="${url}" alt="${f.filename}"></div>`);
+      <div class="file-view"><img id="fv-img" src="${url}" alt="${title}"></div>`);
     const img = $("#fv-img");
     let scale = 1;
     $$("[data-zoom]").forEach((b) => (b.onclick = () => {
@@ -1115,14 +1171,13 @@ async function projectFileView(projectId, fileId) {
   }
 
   if (KICAD_VIEW_EXTS.has(ext)) {
-    // Hand KiCanvas all schematics/boards (plus the .kicad_pro) of the project so hierarchical
-    // sheets resolve; the chosen file goes first so it is the one shown.
-    const kicad = pr.files.filter((x) => KICAD_VIEW_EXTS.has(fileExt(x.filename)) && x.id !== f.id);
-    const sources = ext === ".kicad_pro" ? [f, ...kicad] : [f, ...kicad.filter((x) => fileExt(x.filename) !== ".kicad_pcb" || ext === ".kicad_pcb")];
+    // The chosen file goes first so it is the one shown; boards are only added when a board or the
+    // project file was chosen, otherwise schematics would open on the board.
+    const sources = [file, ...kicadOthers.filter((x) => fileExt(x.name) !== ".kicad_pcb" || ext !== ".kicad_sch")];
     render(html`${head}<div class="file-view kicad"><p class="empty">Loading KiCad viewer…</p></div>`);
     await loadKicanvas();
     $(".file-view.kicad").innerHTML = html`<kicanvas-embed controls="full" theme="kicad">
-      ${sources.map((x) => html`<kicanvas-source src="${projectFileUrl(projectId, x)}"></kicanvas-source>`)}
+      ${sources.map((x) => html`<kicanvas-source src="${x.url}"></kicanvas-source>`)}
     </kicanvas-embed>`.s;
     return;
   }

@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import time
+import urllib.parse
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -18,6 +19,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from . import recognize as rec
+from . import repo
 from . import supvan
 from .db import CATEGORIES, FILE_DIR, IMAGE_DIR, connect, init_db, row, rows
 
@@ -49,6 +51,8 @@ PROJECT_FILE_TYPES = {
     ".stp": "application/octet-stream",
     ".stl": "application/octet-stream",
 }
+# Files of a linked repository that Partsbin lists and can show.
+REPO_FILE_TYPES = {".svg", ".png", ".jpg", ".jpeg", ".webp", ".pdf", ".kicad_sch", ".kicad_pcb", ".kicad_pro"}
 # Uploaded SVGs may carry scripts: opened directly they must not run in the app's origin.
 SVG_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox"
 
@@ -665,6 +669,52 @@ def delete_project_file(project_id: int, file_id: int):
         pr = _load_project(c, project_id)
     _delete_file(f["name"])
     return pr
+
+
+def _project_link(project_id: int, link_id: int) -> dict:
+    with connect() as c:
+        link = row(c.execute("SELECT * FROM project_links WHERE id=? AND project_id=?", (link_id, project_id)))
+    if not link or not repo.parse(link["url"]):
+        raise HTTPException(404, "Repository link not found")
+    return link
+
+
+@app.get("/api/projects/{project_id}/repos")
+async def list_repo_files(project_id: int):
+    """Viewable files of every GitHub repository linked to the project."""
+    with connect() as c:
+        _load_project(c, project_id)  # 404 for unknown projects
+        links = rows(c.execute("SELECT id, label, url FROM project_links WHERE project_id=? ORDER BY id", (project_id,)))
+    result = []
+    for link in links:
+        if not repo.parse(link["url"]):
+            continue
+        entry = {"link_id": link["id"], "label": link["label"], "url": link["url"]}
+        try:
+            entry.update(await run_in_threadpool(repo.list_files, link["url"], REPO_FILE_TYPES))
+        except repo.RepoError as e:
+            entry["error"] = str(e)
+        result.append(entry)
+    return result
+
+
+@app.get("/api/projects/{project_id}/repos/{link_id}/{sha}/{path:path}")
+async def get_repo_file(project_id: int, link_id: int, sha: str, path: str, download: bool = False):
+    link = _project_link(project_id, link_id)
+    ext = Path(path).suffix.lower()
+    if ext not in REPO_FILE_TYPES:
+        raise HTTPException(415, "Unsupported file type")
+    try:
+        data = await run_in_threadpool(repo.fetch_file, link["url"], sha, path)
+    except repo.RepoError as e:
+        raise HTTPException(502, str(e)) from e
+    # Addressed by commit SHA, so the content never changes.
+    headers = {"Cache-Control": "private, max-age=604800, immutable", "X-Content-Type-Options": "nosniff",
+               "Content-Disposition": ("attachment" if download else "inline")
+               + f"; filename*=UTF-8''{urllib.parse.quote(Path(path).name)}"}
+    if ext == ".svg":
+        headers["Content-Security-Policy"] = SVG_CSP
+    return Response(data, media_type=PROJECT_FILE_TYPES[ext], headers=headers)
 
 
 def _delete_file(name: str) -> None:

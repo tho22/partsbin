@@ -225,3 +225,68 @@ def test_project_files(client):
     assert len({p.name for p in FILE_DIR.iterdir()}) == len(stored) - 1
     client.delete(f"/api/projects/{pr['id']}")
     assert len({p.name for p in FILE_DIR.iterdir()}) == len(stored) - 2
+
+
+def test_project_repo_files(client, monkeypatch):
+    import json as _json
+
+    from app import repo
+
+    sha = "a" * 40
+    calls = []
+
+    def fake_get(url, accept="", limit=0):
+        calls.append(url)
+        if url.endswith("/repos/me/board"):
+            return _json.dumps({"default_branch": "main"}).encode()
+        if url.endswith("/commits/main"):
+            return sha.encode()
+        if f"/git/trees/{sha}" in url:
+            return _json.dumps({"sha": "t" * 40, "truncated": False, "tree": [
+                {"type": "blob", "path": "hw/board.kicad_sch", "size": 10},
+                {"type": "blob", "path": "hw/wiring.svg", "size": 20},
+                {"type": "blob", "path": "fw/main.c", "size": 30},
+                {"type": "tree", "path": "hw"},
+            ]}).encode()
+        if url == f"https://raw.githubusercontent.com/me/board/{sha}/hw/wiring.svg":
+            return b"<svg/>"
+        raise AssertionError(url)
+
+    monkeypatch.setattr(repo, "_get", fake_get)
+    monkeypatch.setattr(repo, "_listings", {})
+    pr = client.post("/api/projects", json={"name": "Board", "links": [
+        {"label": "Git", "url": "https://github.com/me/board"}, {"label": "Shop", "url": "https://shop.example"}]}).json()
+    repos = client.get(f"/api/projects/{pr['id']}/repos").json()
+    assert len(repos) == 1 and repos[0]["sha"] == sha
+    assert [f["path"] for f in repos[0]["files"]] == ["hw/board.kicad_sch", "hw/wiring.svg"]
+
+    # Listings are cached.
+    n = len(calls)
+    client.get(f"/api/projects/{pr['id']}/repos")
+    assert len(calls) == n
+
+    link_id = repos[0]["link_id"]
+    res = client.get(f"/api/projects/{pr['id']}/repos/{link_id}/{sha}/hw/wiring.svg")
+    assert res.content == b"<svg/>" and "sandbox" in res.headers["content-security-policy"]
+    assert client.get(f"/api/projects/{pr['id']}/repos/{link_id}/{sha}/fw/main.c").status_code == 415
+    # Path traversal and non-SHA refs are refused before anything is fetched.
+    n = len(calls)
+    for bad_sha, bad_path in ((sha, "hw/../x.svg"), (sha, "/etc/x.svg"), ("main", "hw/wiring.svg")):
+        try:
+            repo.fetch_file("https://github.com/me/board", bad_sha, bad_path)
+            raise AssertionError(bad_path)
+        except repo.RepoError:
+            pass
+    assert len(calls) == n
+    assert client.get(f"/api/projects/{pr['id']}/repos/{link_id}/nothex/hw/wiring.svg").status_code == 502
+    shop = pr["links"][1]["id"]
+    assert client.get(f"/api/projects/{pr['id']}/repos/{shop}/{sha}/hw/wiring.svg").status_code == 404
+
+
+def test_repo_url_parsing():
+    from app import repo
+
+    assert repo.parse("https://github.com/me/board.git")["repo"] == "board"
+    assert repo.parse("https://github.com/me/board/tree/dev/hw/") == {
+        "owner": "me", "repo": "board", "branch": "dev", "subdir": "hw"}
+    assert repo.parse("https://gitlab.com/me/board") is None

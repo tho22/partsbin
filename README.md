@@ -23,6 +23,11 @@ Raspberry Pis. Runs as a single Docker container and is used from the phone as a
   the browser by the vendored [KiCanvas](https://kicanvas.org) (MIT, `app/static/vendor/`). Upload all
   sheets of a hierarchical schematic plus the `.kicad_pro` so sub-sheets resolve. PDFs, STEP/STL, ZIPs and
   KiCad libraries can be attached for download.
+  A linked GitHub repository (`https://github.com/owner/repo`, optionally `/tree/<branch>/<subdir>`) needs
+  no uploads: its SVG, image, PDF and KiCad files are listed on the project page and open in the same
+  viewers, fetched through Partsbin and pinned to the latest commit. Private repositories need
+  `PARTSBIN_GITHUB_TOKEN` (fine-grained token with read access to contents), which also lifts GitHub's
+  limit of 60 API requests per hour; listings are cached for 5 minutes.
 - **Bluetooth label printer**: prints location and part labels directly on a SUPVAN / Katasymbol E11
   via Web Bluetooth (Chrome on Android or desktop), see below.
 

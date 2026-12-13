@@ -18,6 +18,7 @@ services:
       OLLAMA_URL: ${OLLAMA_URL}
       OLLAMA_MODEL: ${OLLAMA_MODEL}
       OLLAMA_TIMEOUT: ${OLLAMA_TIMEOUT}
+      PARTSBIN_GITHUB_TOKEN: ${PARTSBIN_GITHUB_TOKEN}
     labels:
       # Locally built image, nothing to check upstream.
       diun.enable: "false"
