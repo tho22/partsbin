@@ -1,6 +1,6 @@
 anthropic==2.22.0
 fastapi==0.168.1
-uvicorn[standard]==0.57.0
+uvicorn[standard]==0.58.0
 python-multipart==0.0.34
 pillow==13.0.0
 segno==1.6.6
