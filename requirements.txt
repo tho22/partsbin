@@ -1,5 +1,5 @@
 anthropic==2.25.0
-fastapi==0.168.4
+fastapi==0.168.5
 uvicorn[standard]==0.58.0
 python-multipart==0.0.37
 pillow==13.0.0
