@@ -3,7 +3,7 @@
 #
 # Usage: deploy/deploy.sh
 # Settings come from the environment or deploy/deploy.env (not committed, see deploy/deploy.env.example):
-#   DOCKER_HOST_SSH, PORTAINER_URL, PORTAINER_STACK_ID, PORTAINER_ENDPOINT_ID, PORTAINER_TOKEN_FILE
+#   DOCKER_HOST_SSH, PORTAINER_URL, PORTAINER_STACK_ID, PORTAINER_ENDPOINT_ID, PORTAINER_TOKEN
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
@@ -13,7 +13,7 @@ cd "$(git rev-parse --show-toplevel)"
 : "${PORTAINER_URL:?set PORTAINER_URL, e.g. https://docker-host:9443}"
 : "${PORTAINER_STACK_ID:?set PORTAINER_STACK_ID}"
 PORTAINER_ENDPOINT_ID="${PORTAINER_ENDPOINT_ID:-1}"
-PORTAINER_TOKEN_FILE="${PORTAINER_TOKEN_FILE:-$HOME/.portainer_token}"
+: "${PORTAINER_TOKEN:?set PORTAINER_TOKEN (Portainer API key)}"
 REMOTE_DIR=/opt/partsbin
 if [[ -n "$(git status --porcelain)" ]]; then
   echo "Working tree has uncommitted changes; only HEAD is deployed." >&2
@@ -29,12 +29,12 @@ git archive --format=tar HEAD | ssh "$DOCKER_HOST_SSH" \
 
 echo "==> Redeploying Portainer stack $PORTAINER_STACK_ID"
 PORTAINER_URL="$PORTAINER_URL" PORTAINER_STACK_ID="$PORTAINER_STACK_ID" \
-PORTAINER_ENDPOINT_ID="$PORTAINER_ENDPOINT_ID" PORTAINER_TOKEN_FILE="$PORTAINER_TOKEN_FILE" \
+PORTAINER_ENDPOINT_ID="$PORTAINER_ENDPOINT_ID" PORTAINER_TOKEN="$PORTAINER_TOKEN" \
 python3 - <<'EOF'
 import json, os, ssl, urllib.request
 
 base, sid, eid = os.environ["PORTAINER_URL"], os.environ["PORTAINER_STACK_ID"], os.environ["PORTAINER_ENDPOINT_ID"]
-token = open(os.path.expanduser(os.environ["PORTAINER_TOKEN_FILE"])).read().strip()
+token = os.environ["PORTAINER_TOKEN"]
 ctx = ssl._create_unverified_context()  # Portainer uses a self-signed certificate
 
 
